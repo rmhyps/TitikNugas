@@ -39,6 +39,7 @@ class SpotCover extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bytes = spot.coverBytes;
+    final photoUrl = spot.photoUrl;
     final asset = spot.coverAsset;
     if (bytes != null) {
       return Image.memory(
@@ -46,6 +47,27 @@ class SpotCover extends StatelessWidget {
         cacheWidth: 1200,
         fit: BoxFit.cover,
         excludeFromSemantics: true,
+        errorBuilder: (_, _, _) => const _CoverPlaceholder(),
+      );
+    }
+    if (photoUrl != null && photoUrl.isNotEmpty) {
+      return Image.network(
+        photoUrl,
+        fit: BoxFit.cover,
+        excludeFromSemantics: true,
+        loadingBuilder: (_, child, progress) {
+          if (progress == null) return child;
+          return const ColoredBox(
+            color: AppColors.paleBlue,
+            child: Center(
+              child: SizedBox(
+                width: 24,
+                height: 24,
+                child: CircularProgressIndicator(strokeWidth: 2.2),
+              ),
+            ),
+          );
+        },
         errorBuilder: (_, _, _) => const _CoverPlaceholder(),
       );
     }

@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 
-import 'demo_spots.dart';
 import 'screens/add_spot_screen.dart';
 import 'screens/directory_screen.dart';
 import 'screens/profile_screen.dart';
 import 'screens/spot_detail_screen.dart';
+import 'services/api_service.dart';
+import 'services/local_prefs_service.dart';
+import 'services/location_service.dart';
 import 'spot.dart';
 import 'widgets/ui.dart';
 
@@ -83,9 +85,72 @@ class _HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<_HomeScreen> {
-  final List<Spot> _spots = [...demoSpots];
+  final _locationService = const LocationService();
+  final _prefsService = const LocalPrefsService();
+  final _apiService = ApiService();
+
+  List<Spot> _spots = const [];
+  String _deviceId = '';
   ContributorProfile _profile = const ContributorProfile();
+  LocationResult? _locationResult;
+  bool _loadingLocation = false;
+  bool _loadingSpots = true;
+  String? _spotsError;
   int _tab = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _bootstrap();
+    _refreshLocation();
+  }
+
+  Future<void> _bootstrap() async {
+    final deviceId = await _prefsService.getOrCreateDeviceId();
+    final profile = await _prefsService.loadProfile();
+    if (!mounted) return;
+    setState(() {
+      _deviceId = deviceId;
+      _profile = profile;
+    });
+    await _refreshSpots();
+  }
+
+  Future<void> _refreshSpots() async {
+    if (_deviceId.isEmpty) {
+      _deviceId = await _prefsService.getOrCreateDeviceId();
+    }
+    if (mounted) {
+      setState(() {
+        _loadingSpots = true;
+        _spotsError = null;
+      });
+    }
+    try {
+      final spots = await _apiService.fetchSpots(currentDeviceId: _deviceId);
+      if (!mounted) return;
+      setState(() {
+        _spots = spots;
+        _loadingSpots = false;
+      });
+    } on Exception catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loadingSpots = false;
+        _spotsError = error.toString();
+      });
+    }
+  }
+
+  Future<void> _refreshLocation() async {
+    setState(() => _loadingLocation = true);
+    final result = await _locationService.getCurrentLocation();
+    if (!mounted) return;
+    setState(() {
+      _locationResult = result;
+      _loadingLocation = false;
+    });
+  }
 
   void _selectTab(int tab) {
     FocusScope.of(context).unfocus();
@@ -95,14 +160,33 @@ class _HomeScreenState extends State<_HomeScreen> {
   Future<void> _addSpot() async {
     FocusScope.of(context).unfocus();
     ScaffoldMessenger.of(context).removeCurrentSnackBar();
+    if (_deviceId.isEmpty) {
+      _deviceId = await _prefsService.getOrCreateDeviceId();
+      if (!mounted) return;
+    }
+
     final spot = await Navigator.of(context).push<Spot>(
       MaterialPageRoute(
-        builder: (_) => AddSpotScreen(contributor: _profile.name),
+        builder: (_) => AddSpotScreen(
+          onSubmit: (input) => _apiService.createSpot(
+            name: input.name,
+            address: input.address,
+            price: input.price,
+            lat: input.lat,
+            lng: input.lng,
+            hours: input.hours,
+            facilities: input.facilities,
+            note: input.note,
+            contributor: _profile.name,
+            deviceId: _deviceId,
+            photoBytes: input.photoBytes,
+          ),
+        ),
       ),
     );
     if (!mounted || spot == null) return;
     setState(() {
-      _spots.insert(0, spot);
+      _spots = [spot, ..._spots];
       _tab = 0;
     });
     await _openSpot(spot, added: true);
@@ -116,47 +200,114 @@ class _HomeScreenState extends State<_HomeScreen> {
       ),
     );
     if (!mounted || deleted != true) return;
-    setState(() => _spots.remove(spot));
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('Rekomendasi dihapus.')));
+
+    try {
+      await _apiService.deleteSpot(spotId: spot.id, deviceId: _deviceId);
+      if (!mounted) return;
+      setState(() {
+        _spots = _spots.where((item) => item.id != spot.id).toList();
+      });
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Rekomendasi dihapus.')));
+    } on Exception catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error.toString())));
+    }
   }
 
-  void _saveProfile(ContributorProfile profile) {
+  Future<void> _saveProfile(ContributorProfile profile) async {
+    await _prefsService.saveProfile(profile);
+    if (!mounted) return;
     setState(() => _profile = profile);
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Profil diperbarui untuk sesi ini.')),
+      const SnackBar(content: Text('Profil disimpan di perangkat.')),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      extendBody: true,
       body: SafeArea(
         bottom: false,
         child: IndexedStack(
           index: _tab,
           children: [
-            DirectoryScreen(spots: _spots, onOpenSpot: _openSpot),
+            DirectoryScreen(
+              spots: _spots,
+              onOpenSpot: _openSpot,
+              locationResult: _locationResult,
+              loadingLocation: _loadingLocation,
+              locationService: _locationService,
+              onRefreshLocation: _refreshLocation,
+              loadingSpots: _loadingSpots,
+              spotsError: _spotsError,
+              onRefreshSpots: _refreshSpots,
+            ),
             ProfileScreen(profile: _profile, onSave: _saveProfile),
           ],
         ),
       ),
-      bottomNavigationBar: Material(
-        color: Colors.white,
-        child: DecoratedBox(
-          decoration: const BoxDecoration(
-            border: Border(top: BorderSide(color: AppColors.line)),
-          ),
-          child: SafeArea(
-            top: false,
-            child: Center(
-              heightFactor: 1,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 560),
+      bottomNavigationBar: MediaQuery.viewInsetsOf(context).bottom > 0
+          ? null
+          : _FloatingNavBar(
+              selectedTab: _tab,
+              onSelectTab: _selectTab,
+              onAddSpot: _addSpot,
+            ),
+    );
+  }
+}
+
+class _FloatingNavBar extends StatelessWidget {
+  const _FloatingNavBar({
+    required this.selectedTab,
+    required this.onSelectTab,
+    required this.onAddSpot,
+  });
+
+  final int selectedTab;
+  final ValueChanged<int> onSelectTab;
+  final VoidCallback onAddSpot;
+
+  @override
+  Widget build(BuildContext context) {
+    const shape = StadiumBorder();
+
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+        child: Center(
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: DecoratedBox(
+              decoration: const ShapeDecoration(
+                shape: shape,
+                shadows: [
+                  BoxShadow(
+                    color: Color(0x1416223B),
+                    blurRadius: 24,
+                    offset: Offset(0, 8),
+                  ),
+                  BoxShadow(
+                    color: Color(0x0D16223B),
+                    blurRadius: 8,
+                    offset: Offset(0, 2),
+                  ),
+                ],
+              ),
+              child: Material(
+                color: Colors.white,
+                shape: shape,
+                clipBehavior: Clip.antiAlias,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 20,
+                    horizontal: 10,
                     vertical: 7,
                   ),
                   child: Row(
@@ -164,23 +315,22 @@ class _HomeScreenState extends State<_HomeScreen> {
                       Expanded(
                         child: _TabButton(
                           label: 'Direktori',
-                          icon: Icons.explore_outlined,
-                          selectedIcon: Icons.explore,
-                          selected: _tab == 0,
-                          onTap: () => _selectTab(0),
+                          icon: Icons.home_outlined,
+                          selected: selectedTab == 0,
+                          onTap: () => onSelectTab(0),
                         ),
                       ),
-                      SizedBox(
-                        width: 84,
-                        child: Center(
-                          heightFactor: 1,
-                          child: IconButton.filled(
-                            onPressed: _addSpot,
-                            tooltip: 'Tambah rekomendasi',
-                            icon: const Icon(Icons.add_rounded, size: 28),
-                            style: IconButton.styleFrom(
-                              minimumSize: const Size(49, 49),
-                            ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: IconButton.filled(
+                          onPressed: onAddSpot,
+                          tooltip: 'Tambah rekomendasi',
+                          icon: const Icon(Icons.add_rounded, size: 28),
+                          style: IconButton.styleFrom(
+                            backgroundColor: AppColors.blue,
+                            foregroundColor: Colors.white,
+                            fixedSize: const Size.square(50),
+                            shape: const CircleBorder(),
                           ),
                         ),
                       ),
@@ -188,9 +338,8 @@ class _HomeScreenState extends State<_HomeScreen> {
                         child: _TabButton(
                           label: 'Profil',
                           icon: Icons.person_outline_rounded,
-                          selectedIcon: Icons.person_rounded,
-                          selected: _tab == 1,
-                          onTap: () => _selectTab(1),
+                          selected: selectedTab == 1,
+                          onTap: () => onSelectTab(1),
                         ),
                       ),
                     ],
@@ -209,56 +358,49 @@ class _TabButton extends StatelessWidget {
   const _TabButton({
     required this.label,
     required this.icon,
-    required this.selectedIcon,
     required this.selected,
     required this.onTap,
   });
 
   final String label;
   final IconData icon;
-  final IconData selectedIcon;
   final bool selected;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final color = selected ? AppColors.blue : AppColors.muted;
+    final targetColor = selected ? AppColors.blue : AppColors.muted;
     return Semantics(
       selected: selected,
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(15),
+        splashColor: Colors.transparent,
+        highlightColor: Colors.transparent,
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 5),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 150),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 17,
-                  vertical: 3,
-                ),
-                decoration: BoxDecoration(
-                  color: selected ? AppColors.paleBlue : Colors.transparent,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Icon(
-                  selected ? selectedIcon : icon,
-                  color: color,
-                  size: 22,
-                ),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                label,
-                style: TextStyle(
-                  color: color,
-                  fontSize: 12,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                ),
-              ),
-            ],
+          padding: const EdgeInsets.only(top: 8, bottom: 5),
+          child: TweenAnimationBuilder<Color?>(
+            tween: ColorTween(end: targetColor),
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeInOut,
+            builder: (context, color, child) {
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, color: color, size: 22),
+                  const SizedBox(height: 6),
+                  Text(
+                    label,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: color,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
         ),
       ),

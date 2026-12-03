@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 
 import '../spot.dart';
@@ -21,6 +23,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
   );
 
   @override
+  void didUpdateWidget(covariant ProfileScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.profile.name != widget.profile.name &&
+        _name.text.isEmpty &&
+        widget.profile.name.isNotEmpty) {
+      _name.text = widget.profile.name;
+    }
+    if (oldWidget.profile.studyProgram != widget.profile.studyProgram &&
+        _program.text.isEmpty &&
+        widget.profile.studyProgram.isNotEmpty) {
+      _program.text = widget.profile.studyProgram;
+    }
+  }
+
+  @override
   void dispose() {
     _name.dispose();
     _program.dispose();
@@ -41,11 +58,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
   @override
   Widget build(BuildContext context) {
     final profile = widget.profile;
+    final bottomPadding = max(96.0, MediaQuery.paddingOf(context).bottom + 12);
+
     return PageWidth(
       child: Form(
         key: _form,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(pageInset, 23, pageInset, 24),
+          padding: EdgeInsets.fromLTRB(pageInset, 23, pageInset, bottomPadding),
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           children: [
             const Text(
@@ -131,7 +150,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             const SizedBox(height: 14),
             const InfoNote(
               text:
-                  'Profil berlaku selama aplikasi terbuka. Rekomendasi bisa ditambahkan tanpa akun.',
+                  'Profil disimpan di perangkat ini. Rekomendasi bisa ditambahkan tanpa akun.',
             ),
           ],
         ),

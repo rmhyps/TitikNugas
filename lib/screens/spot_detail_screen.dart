@@ -15,7 +15,7 @@ class SpotDetailScreen extends StatelessWidget {
       builder: (dialogContext) => AlertDialog(
         title: const Text('Hapus rekomendasi?'),
         content: Text(
-          '“${spot.name}” akan hilang dari direktori untuk sesi ini.',
+          '“${spot.name}” akan dihapus secara permanen dari direktori.',
         ),
         actions: [
           TextButton(
@@ -67,7 +67,7 @@ class SpotDetailScreen extends StatelessWidget {
                   children: [
                     if (added) ...[
                       const InfoNote(
-                        text: 'Rekomendasi ditambahkan untuk sesi ini.',
+                        text: 'Rekomendasi berhasil disimpan ke direktori.',
                         icon: Icons.check_circle_outline_rounded,
                       ),
                       const SizedBox(height: 15),
@@ -131,6 +131,17 @@ class SpotDetailScreen extends StatelessWidget {
                       spot.address,
                       style: const TextStyle(color: AppColors.muted),
                     ),
+                    if (spot.hasCoordinates) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        'Koordinat: ${spot.lat!.toStringAsFixed(5)}, '
+                        '${spot.lng!.toStringAsFixed(5)}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.muted,
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 18),
                     const Text('Fasilitas utama', style: sectionTitle),
                     const SizedBox(height: 8),
@@ -171,7 +182,11 @@ class SpotDetailScreen extends StatelessWidget {
   }
 
   String _contributorLabel() {
-    if (!spot.isOwn) return 'Contoh spot fiktif · Dari ${spot.contributor}';
+    if (!spot.isOwn) {
+      return spot.contributor.isEmpty
+          ? 'Dari kontributor'
+          : 'Dari ${spot.contributor}';
+    }
     if (spot.contributor.isEmpty) return 'Rekomendasi kamu';
     return 'Ditambahkan oleh ${spot.contributor}';
   }
