@@ -31,8 +31,13 @@ class ApiService {
 
   Future<List<Spot>> fetchSpots({required String currentDeviceId}) async {
     final uri = Uri.parse('$baseUrl/api/v1/spots');
+    final headers = <String, String>{
+      if (currentDeviceId.isNotEmpty) 'X-Device-Id': currentDeviceId,
+    };
     try {
-      final response = await _client.get(uri).timeout(_timeout);
+      final response = await _client
+          .get(uri, headers: headers)
+          .timeout(_timeout);
       if (response.statusCode != 200) {
         throw ApiException(_extractError(response.body, response.statusCode));
       }
@@ -101,6 +106,54 @@ class ApiService {
     } on Exception {
       throw const ApiException(
         'Gagal mengirim data ke server. Periksa koneksi internet lalu coba lagi.',
+      );
+    }
+  }
+
+  Future<RatingUpdateResult> submitRating({
+    required String spotId,
+    required String deviceId,
+    required AspectRating rating,
+  }) async {
+    final uri = Uri.parse('$baseUrl/api/v1/spots/$spotId/ratings');
+    try {
+      final response = await _client
+          .post(
+            uri,
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'device_id': deviceId,
+              'wifi': rating.wifi,
+              'power': rating.power,
+              'comfort': rating.comfort,
+              'price': rating.price,
+            }),
+          )
+          .timeout(_timeout);
+      if (response.statusCode != 200 && response.statusCode != 201) {
+        throw ApiException(_extractError(response.body, response.statusCode));
+      }
+      final body = jsonDecode(response.body);
+      if (body is! Map<String, dynamic>) {
+        throw const ApiException('Respons server tidak valid saat menilai.');
+      }
+      final rawSummary = body['rating_summary'];
+      final rawMyRating = body['my_rating'];
+      final parsedMyRating = AspectRating.tryFromJson(
+        rawMyRating is Map<String, dynamic> ? rawMyRating : null,
+      );
+      return RatingUpdateResult(
+        spotId: (body['spot_id'] ?? spotId).toString(),
+        summary: RatingSummary.fromJson(
+          rawSummary is Map<String, dynamic> ? rawSummary : null,
+        ),
+        myRating: parsedMyRating ?? rating,
+      );
+    } on ApiException {
+      rethrow;
+    } on Exception {
+      throw const ApiException(
+        'Gagal mengirim rating ke server. Periksa koneksi internet lalu coba lagi.',
       );
     }
   }

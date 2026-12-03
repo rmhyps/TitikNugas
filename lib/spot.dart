@@ -11,6 +11,85 @@ enum Price {
   final String shortLabel;
 }
 
+class RatingSummary {
+  const RatingSummary({
+    this.count = 0,
+    this.overall,
+    this.wifi,
+    this.power,
+    this.comfort,
+    this.price,
+  });
+
+  factory RatingSummary.fromJson(Map<String, dynamic>? json) {
+    if (json == null) return const RatingSummary();
+    return RatingSummary(
+      count: (json['count'] as num?)?.toInt() ?? 0,
+      overall: (json['overall'] as num?)?.toDouble(),
+      wifi: (json['wifi'] as num?)?.toDouble(),
+      power: (json['power'] as num?)?.toDouble(),
+      comfort: (json['comfort'] as num?)?.toDouble(),
+      price: (json['price'] as num?)?.toDouble(),
+    );
+  }
+
+  final int count;
+  final double? overall;
+  final double? wifi;
+  final double? power;
+  final double? comfort;
+  final double? price;
+
+  bool get hasRatings => count > 0 && overall != null;
+
+  static String formatScore(double score) {
+    return score.toStringAsFixed(1).replaceAll('.', ',');
+  }
+}
+
+class AspectRating {
+  const AspectRating({
+    required this.wifi,
+    required this.power,
+    required this.comfort,
+    required this.price,
+  });
+
+  static AspectRating? tryFromJson(Map<String, dynamic>? json) {
+    if (json == null) return null;
+    final wifi = (json['wifi'] as num?)?.toInt();
+    final power = (json['power'] as num?)?.toInt();
+    final comfort = (json['comfort'] as num?)?.toInt();
+    final price = (json['price'] as num?)?.toInt();
+    if (wifi == null || power == null || comfort == null || price == null) {
+      return null;
+    }
+    return AspectRating(
+      wifi: wifi,
+      power: power,
+      comfort: comfort,
+      price: price,
+    );
+  }
+
+  final int wifi;
+  final int power;
+  final int comfort;
+  final int price;
+}
+
+class RatingUpdateResult {
+  const RatingUpdateResult({
+    required this.spotId,
+    required this.summary,
+    required this.myRating,
+  });
+
+  final String spotId;
+  final RatingSummary summary;
+  final AspectRating myRating;
+}
+
 class Spot {
   const Spot({
     required this.id,
@@ -29,6 +108,8 @@ class Spot {
     this.deviceId,
     this.createdAt,
     this.isOwn = false,
+    this.ratingSummary = const RatingSummary(),
+    this.myRating,
   });
 
   factory Spot.fromJson(Map<String, dynamic> json, {String? currentDeviceId}) {
@@ -43,6 +124,8 @@ class Spot {
         : const <String>[];
     final deviceId = json['device_id'] as String?;
     final createdAtRaw = json['created_at'] as String?;
+    final rawSummary = json['rating_summary'];
+    final rawMyRating = json['my_rating'];
 
     return Spot(
       id: json['id'].toString(),
@@ -62,6 +145,12 @@ class Spot {
           currentDeviceId != null &&
           currentDeviceId.isNotEmpty &&
           deviceId == currentDeviceId,
+      ratingSummary: RatingSummary.fromJson(
+        rawSummary is Map<String, dynamic> ? rawSummary : null,
+      ),
+      myRating: AspectRating.tryFromJson(
+        rawMyRating is Map<String, dynamic> ? rawMyRating : null,
+      ),
     );
   }
 
@@ -81,8 +170,33 @@ class Spot {
   final String? deviceId;
   final DateTime? createdAt;
   final bool isOwn;
+  final RatingSummary ratingSummary;
+  final AspectRating? myRating;
 
   bool get hasCoordinates => lat != null && lng != null;
+
+  Spot copyWith({RatingSummary? ratingSummary, AspectRating? myRating}) {
+    return Spot(
+      id: id,
+      name: name,
+      address: address,
+      price: price,
+      contributor: contributor,
+      lat: lat,
+      lng: lng,
+      hours: hours,
+      facilities: facilities,
+      note: note,
+      coverAsset: coverAsset,
+      coverBytes: coverBytes,
+      photoUrl: photoUrl,
+      deviceId: deviceId,
+      createdAt: createdAt,
+      isOwn: isOwn,
+      ratingSummary: ratingSummary ?? this.ratingSummary,
+      myRating: myRating ?? this.myRating,
+    );
+  }
 }
 
 class ContributorProfile {

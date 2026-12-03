@@ -34,12 +34,15 @@ class DirectoryScreen extends StatefulWidget {
   State<DirectoryScreen> createState() => _DirectoryScreenState();
 }
 
+enum _SortMode { defaultOrNearest, highestRating }
+
 class _DirectoryScreenState extends State<DirectoryScreen> {
   static const _radiusOptionsKm = <double?>[null, 1, 3, 5];
 
   final _search = TextEditingController();
   Price? _price;
   double? _radiusKm;
+  _SortMode _sortMode = _SortMode.defaultOrNearest;
 
   @override
   void dispose() {
@@ -88,7 +91,18 @@ class _DirectoryScreenState extends State<DirectoryScreen> {
       filtered.add((spot, distance));
     }
 
-    if (hasGps) {
+    if (_sortMode == _SortMode.highestRating) {
+      filtered.sort((a, b) {
+        final sa = a.$1.ratingSummary;
+        final sb = b.$1.ratingSummary;
+        if (!sa.hasRatings && !sb.hasRatings) return 0;
+        if (!sa.hasRatings) return 1;
+        if (!sb.hasRatings) return -1;
+        final cmpOverall = sb.overall!.compareTo(sa.overall!);
+        if (cmpOverall != 0) return cmpOverall;
+        return sb.count.compareTo(sa.count);
+      });
+    } else if (hasGps) {
       filtered.sort((a, b) {
         final distA = a.$2;
         final distB = b.$2;
@@ -157,6 +171,26 @@ class _DirectoryScreenState extends State<DirectoryScreen> {
                     loading: widget.loadingLocation,
                     message: widget.locationResult?.message,
                     onRefresh: widget.onRefreshLocation,
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 7,
+                    runSpacing: 2,
+                    children: [
+                      _FilterChip(
+                        label: hasGps ? 'Urut: Terdekat' : 'Urut: Terbaru',
+                        selected: _sortMode == _SortMode.defaultOrNearest,
+                        onPressed: () => setState(
+                          () => _sortMode = _SortMode.defaultOrNearest,
+                        ),
+                      ),
+                      _FilterChip(
+                        label: 'Urut: Rating tertinggi',
+                        selected: _sortMode == _SortMode.highestRating,
+                        onPressed: () =>
+                            setState(() => _sortMode = _SortMode.highestRating),
+                      ),
+                    ],
                   ),
                   if (hasGps) ...[
                     const SizedBox(height: 8),
@@ -306,7 +340,7 @@ class _LocationBar extends StatelessWidget {
     final text = loading
         ? 'Mencari lokasi GPS...'
         : hasGps
-        ? 'GPS aktif · Urut terdekat'
+        ? 'GPS aktif'
         : (message ?? 'GPS belum aktif');
 
     return Row(
@@ -480,13 +514,33 @@ class _SpotCard extends StatelessWidget {
                         child: Text(
                           spot.isOwn
                               ? 'Rekomendasi kamu'
-                              : 'Dari ${spot.contributor}',
+                              : (spot.contributor.isEmpty
+                                    ? 'Dari kontributor'
+                                    : 'Dari ${spot.contributor}'),
                           style: const TextStyle(
                             fontSize: 12,
                             color: AppColors.muted,
                           ),
                         ),
                       ),
+                      if (spot.ratingSummary.hasRatings) ...[
+                        const Icon(
+                          Icons.star_rounded,
+                          size: 15,
+                          color: Color(0xFFF59E0B),
+                        ),
+                        const SizedBox(width: 3),
+                        Text(
+                          '${RatingSummary.formatScore(spot.ratingSummary.overall!)} '
+                          '(${spot.ratingSummary.count})',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.ink,
+                          ),
+                        ),
+                        if (distanceLabel != null) const SizedBox(width: 10),
+                      ],
                       if (distanceLabel != null)
                         Text(
                           distanceLabel!,

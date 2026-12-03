@@ -192,11 +192,41 @@ class _HomeScreenState extends State<_HomeScreen> {
     await _openSpot(spot, added: true);
   }
 
+  Future<RatingUpdateResult> _rateSpot(Spot spot, AspectRating rating) async {
+    if (_deviceId.isEmpty) {
+      _deviceId = await _prefsService.getOrCreateDeviceId();
+    }
+    final result = await _apiService.submitRating(
+      spotId: spot.id,
+      deviceId: _deviceId,
+      rating: rating,
+    );
+    if (mounted) {
+      setState(() {
+        _spots = _spots
+            .map(
+              (item) => item.id == spot.id
+                  ? item.copyWith(
+                      ratingSummary: result.summary,
+                      myRating: result.myRating,
+                    )
+                  : item,
+            )
+            .toList();
+      });
+    }
+    return result;
+  }
+
   Future<void> _openSpot(Spot spot, {bool added = false}) async {
     ScaffoldMessenger.of(context).removeCurrentSnackBar();
     final deleted = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (_) => SpotDetailScreen(spot: spot, added: added),
+        builder: (_) => SpotDetailScreen(
+          spot: spot,
+          added: added,
+          onRate: (rating) => _rateSpot(spot, rating),
+        ),
       ),
     );
     if (!mounted || deleted != true) return;

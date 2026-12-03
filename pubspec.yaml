@@ -1,7 +1,7 @@
 name: titik_nugas
 description: Prototipe Flutter direktori tempat nugas ramah kampus.
 publish_to: none
-version: 0.1.0+1
+version: 0.2.0+2
 
 environment:
   sdk: ^3.12.0
