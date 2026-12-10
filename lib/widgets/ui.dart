@@ -40,7 +40,6 @@ class SpotCover extends StatelessWidget {
   Widget build(BuildContext context) {
     final bytes = spot.coverBytes;
     final photoUrl = spot.photoUrl;
-    final asset = spot.coverAsset;
     if (bytes != null) {
       return Image.memory(
         bytes,
@@ -68,14 +67,6 @@ class SpotCover extends StatelessWidget {
             ),
           );
         },
-        errorBuilder: (_, _, _) => const _CoverPlaceholder(),
-      );
-    }
-    if (asset != null) {
-      return Image.asset(
-        asset,
-        fit: BoxFit.cover,
-        excludeFromSemantics: true,
         errorBuilder: (_, _, _) => const _CoverPlaceholder(),
       );
     }

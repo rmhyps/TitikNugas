@@ -122,7 +122,6 @@ class Spot {
     this.hours = '',
     this.facilities = const [],
     this.note = '',
-    this.coverAsset,
     this.coverBytes,
     this.photoUrl,
     this.deviceId,
@@ -187,7 +186,6 @@ class Spot {
   final List<String> facilities;
   final String note;
   final String contributor;
-  final String? coverAsset;
   final Uint8List? coverBytes;
   final String? photoUrl;
   final String? deviceId;
@@ -211,7 +209,6 @@ class Spot {
       hours: hours,
       facilities: facilities,
       note: note,
-      coverAsset: coverAsset,
       coverBytes: coverBytes,
       photoUrl: photoUrl,
       deviceId: deviceId,
