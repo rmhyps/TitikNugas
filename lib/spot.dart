@@ -11,6 +11,25 @@ enum Price {
   final String shortLabel;
 }
 
+enum SpotType {
+  cafeWfc('cafe_wfc', 'Kafe WFC', 'Kafe yang nyaman untuk kerja/nugas'),
+  wfaSpace('wfa_space', 'Khusus WFA', 'Coworking atau ruang kerja khusus'),
+  library('library', 'Perpustakaan', 'Perpustakaan atau ruang baca');
+
+  const SpotType(this.apiValue, this.label, this.description);
+
+  final String apiValue;
+  final String label;
+  final String description;
+
+  static SpotType fromApi(String? raw) {
+    for (final value in SpotType.values) {
+      if (value.apiValue == raw) return value;
+    }
+    return SpotType.cafeWfc;
+  }
+}
+
 class RatingSummary {
   const RatingSummary({
     this.count = 0,
@@ -97,6 +116,7 @@ class Spot {
     required this.address,
     required this.price,
     required this.contributor,
+    this.spotType = SpotType.cafeWfc,
     this.lat,
     this.lng,
     this.hours = '',
@@ -115,6 +135,7 @@ class Spot {
   factory Spot.fromJson(Map<String, dynamic> json, {String? currentDeviceId}) {
     final priceRaw = json['price_category'] as String? ?? 'cheap';
     final price = priceRaw == 'medium' ? Price.medium : Price.cheap;
+    final spotType = SpotType.fromApi(json['spot_type'] as String?);
     final rawFacilities = json['facilities'];
     final facilities = rawFacilities is List
         ? rawFacilities
@@ -132,6 +153,7 @@ class Spot {
       name: (json['name'] as String? ?? '').trim(),
       address: (json['address'] as String? ?? '').trim(),
       price: price,
+      spotType: spotType,
       lat: (json['lat'] as num?)?.toDouble(),
       lng: (json['lng'] as num?)?.toDouble(),
       hours: (json['open_hours'] as String? ?? '').trim(),
@@ -158,6 +180,7 @@ class Spot {
   final String name;
   final String address;
   final Price price;
+  final SpotType spotType;
   final double? lat;
   final double? lng;
   final String hours;
@@ -181,6 +204,7 @@ class Spot {
       name: name,
       address: address,
       price: price,
+      spotType: spotType,
       contributor: contributor,
       lat: lat,
       lng: lng,

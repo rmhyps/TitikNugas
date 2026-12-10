@@ -21,6 +21,7 @@ const demoSpots = [
     name: 'Ruang Baca Cendekia',
     address: 'Gedung Perpustakaan, lantai 2',
     price: Price.cheap,
+    spotType: SpotType.library,
     lat: -7.9516,
     lng: 112.6144,
     hours: '08.00–18.00 (Senin–Jumat)',

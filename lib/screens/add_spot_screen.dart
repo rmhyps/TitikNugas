@@ -15,23 +15,27 @@ class NewSpotInput {
     required this.name,
     required this.address,
     required this.price,
+    required this.spotType,
     required this.lat,
     required this.lng,
     required this.hours,
     required this.facilities,
     required this.note,
     required this.photoBytes,
+    this.isAnonymous = false,
   });
 
   final String name;
   final String address;
   final Price price;
+  final SpotType spotType;
   final double lat;
   final double lng;
   final String hours;
   final List<String> facilities;
   final String note;
   final Uint8List photoBytes;
+  final bool isAnonymous;
 }
 
 class AddSpotScreen extends StatefulWidget {
@@ -53,11 +57,13 @@ class _AddSpotScreenState extends State<AddSpotScreen> {
   final _facilities = TextEditingController();
   final _note = TextEditingController();
   Price? _price;
+  SpotType? _spotType;
   final _location = GlobalKey<FormFieldState<LatLng>>();
   final _cover = GlobalKey<FormFieldState<Uint8List>>();
   String? _photoError;
   bool _pickingPhoto = false;
   bool _submitting = false;
+  bool _isAnonymous = false;
 
   @override
   void dispose() {
@@ -77,14 +83,17 @@ class _AddSpotScreenState extends State<AddSpotScreen> {
     return isJpeg || isPng;
   }
 
-  Future<void> _pickPhoto(FormFieldState<Uint8List> field) async {
+  Future<void> _pickPhoto(
+    FormFieldState<Uint8List> field,
+    ImageSource source,
+  ) async {
     setState(() {
       _pickingPhoto = true;
       _photoError = null;
     });
     try {
       final file = await ImagePicker().pickImage(
-        source: ImageSource.gallery,
+        source: source,
         requestFullMetadata: false,
       );
       if (file == null || !mounted) return;
@@ -108,7 +117,11 @@ class _AddSpotScreenState extends State<AddSpotScreen> {
       field.didChange(bytes);
     } on PlatformException {
       if (mounted) {
-        setState(() => _photoError = 'Galeri belum bisa dibuka. Coba lagi.');
+        setState(
+          () => _photoError = source == ImageSource.camera
+              ? 'Kamera belum bisa dibuka. Periksa izin kamera.'
+              : 'Galeri belum bisa dibuka. Coba lagi.',
+        );
       }
     } on Exception {
       if (mounted) {
@@ -151,12 +164,14 @@ class _AddSpotScreenState extends State<AddSpotScreen> {
           name: _name.text.trim(),
           address: _address.text.trim(),
           price: _price!,
+          spotType: _spotType!,
           lat: point.latitude,
           lng: point.longitude,
           hours: _hours.text.trim(),
           facilities: facilities,
           note: _note.text.trim(),
           photoBytes: photoBytes,
+          isAnonymous: _isAnonymous,
         ),
       );
       if (!mounted) return;
@@ -302,6 +317,27 @@ class _AddSpotScreenState extends State<AddSpotScreen> {
                     },
                   ),
                   const SizedBox(height: 14),
+                  DropdownButtonFormField<SpotType>(
+                    initialValue: _spotType,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Kategori tempat *',
+                    ),
+                    items: [
+                      for (final type in SpotType.values)
+                        DropdownMenuItem(
+                          value: type,
+                          child: Text(
+                            '${type.label} · ${type.description}',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: (value) => _spotType = value,
+                    validator: (value) =>
+                        value == null ? 'Pilih kategori tempat.' : null,
+                  ),
+                  const SizedBox(height: 14),
                   DropdownButtonFormField<Price>(
                     initialValue: _price,
                     isExpanded: true,
@@ -355,7 +391,7 @@ class _AddSpotScreenState extends State<AddSpotScreen> {
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          if (photo != null)
+                          if (photo != null) ...[
                             ClipRRect(
                               borderRadius: BorderRadius.circular(14),
                               child: Image.memory(
@@ -366,16 +402,40 @@ class _AddSpotScreenState extends State<AddSpotScreen> {
                                 semanticLabel: 'Pratinjau foto sampul',
                               ),
                             ),
-                          OutlinedButton.icon(
-                            onPressed: _pickingPhoto
-                                ? null
-                                : () => _pickPhoto(field),
-                            icon: const Icon(Icons.photo_library_outlined),
-                            label: Text(
-                              photo == null
-                                  ? 'Pilih dari galeri'
-                                  : 'Ganti foto',
-                            ),
+                            const SizedBox(height: 8),
+                          ],
+                          Row(
+                            children: [
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: (_pickingPhoto || _submitting)
+                                      ? null
+                                      : () => _pickPhoto(
+                                          field,
+                                          ImageSource.gallery,
+                                        ),
+                                  icon: const Icon(
+                                    Icons.photo_library_outlined,
+                                  ),
+                                  label: Text(
+                                    photo == null ? 'Galeri' : 'Ganti galeri',
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: (_pickingPhoto || _submitting)
+                                      ? null
+                                      : () => _pickPhoto(
+                                          field,
+                                          ImageSource.camera,
+                                        ),
+                                  icon: const Icon(Icons.photo_camera_outlined),
+                                  label: const Text('Kamera'),
+                                ),
+                              ),
+                            ],
                           ),
                           Text(
                             error ?? 'JPG atau PNG, maksimal 5 MB',
@@ -405,6 +465,31 @@ class _AddSpotScreenState extends State<AddSpotScreen> {
                     ),
                   ),
                   const SizedBox(height: 12),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: AppColors.line),
+                    ),
+                    child: SwitchListTile(
+                      value: _isAnonymous,
+                      onChanged: _submitting
+                          ? null
+                          : (value) => setState(() => _isAnonymous = value),
+                      title: const Text(
+                        'Kirim sebagai Anonim',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      subtitle: const Text(
+                        'Sembunyikan nama profilmu pada rekomendasi ini.',
+                        style: TextStyle(fontSize: 12, color: AppColors.muted),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
                   FilledButton(
                     onPressed: (_pickingPhoto || _submitting) ? null : _submit,
                     child: _submitting

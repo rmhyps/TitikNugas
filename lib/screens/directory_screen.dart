@@ -2,14 +2,56 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 
+import '../services/hours_parser.dart';
 import '../services/location_service.dart';
 import '../spot.dart';
 import '../widgets/ui.dart';
+
+const _favoriteColor = Color(0xFFE11D48);
+const _starColor = Color(0xFFF59E0B);
+
+enum _SortMode { defaultOrNearest, highestRating }
+
+enum _FacilityFilter {
+  wifi('Wi-Fi'),
+  power('Colokan'),
+  ac('Ber-AC'),
+  smokeFree('Bebas rokok'),
+  quiet('Area tenang'),
+  outdoor('Outdoor');
+
+  const _FacilityFilter(this.label);
+
+  final String label;
+
+  bool matches(List<String> facilities) {
+    for (final raw in facilities) {
+      final item = raw.toLowerCase();
+      switch (this) {
+        case _FacilityFilter.wifi:
+          if (item.contains('wi-fi') || item.contains('wifi')) return true;
+        case _FacilityFilter.power:
+          if (item.contains('colokan') || item.contains('listrik')) return true;
+        case _FacilityFilter.ac:
+          if (RegExp(r'\bac\b|ber-ac').hasMatch(item)) return true;
+        case _FacilityFilter.smokeFree:
+          if (item.contains('rokok')) return true;
+        case _FacilityFilter.quiet:
+          if (item.contains('tenang') || item.contains('hening')) return true;
+        case _FacilityFilter.outdoor:
+          if (item.contains('outdoor') || item.contains('teras')) return true;
+      }
+    }
+    return false;
+  }
+}
 
 class DirectoryScreen extends StatefulWidget {
   const DirectoryScreen({
     super.key,
     required this.spots,
+    required this.favoriteIds,
+    required this.onToggleFavorite,
     required this.onOpenSpot,
     required this.locationService,
     required this.onRefreshLocation,
@@ -21,6 +63,8 @@ class DirectoryScreen extends StatefulWidget {
   });
 
   final List<Spot> spots;
+  final Set<String> favoriteIds;
+  final ValueChanged<String> onToggleFavorite;
   final ValueChanged<Spot> onOpenSpot;
   final LocationService locationService;
   final VoidCallback onRefreshLocation;
@@ -34,15 +78,17 @@ class DirectoryScreen extends StatefulWidget {
   State<DirectoryScreen> createState() => _DirectoryScreenState();
 }
 
-enum _SortMode { defaultOrNearest, highestRating }
-
 class _DirectoryScreenState extends State<DirectoryScreen> {
   static const _radiusOptionsKm = <double?>[null, 1, 3, 5];
 
   final _search = TextEditingController();
+  SpotType? _spotType;
   Price? _price;
   double? _radiusKm;
   _SortMode _sortMode = _SortMode.defaultOrNearest;
+  final Set<_FacilityFilter> _selectedFacilities = {};
+  bool _onlyFavorites = false;
+  bool _onlyOpenNow = false;
 
   @override
   void dispose() {
@@ -50,11 +96,25 @@ class _DirectoryScreenState extends State<DirectoryScreen> {
     super.dispose();
   }
 
+  int get _sheetFilterCount {
+    var count = 0;
+    if (_price != null) count++;
+    if (_radiusKm != null) count++;
+    if (_sortMode != _SortMode.defaultOrNearest) count++;
+    count += _selectedFacilities.length;
+    return count;
+  }
+
   void _clearFilters() {
     _search.clear();
     setState(() {
+      _spotType = null;
       _price = null;
       _radiusKm = null;
+      _sortMode = _SortMode.defaultOrNearest;
+      _selectedFacilities.clear();
+      _onlyFavorites = false;
+      _onlyOpenNow = false;
     });
   }
 
@@ -71,24 +131,213 @@ class _DirectoryScreenState extends State<DirectoryScreen> {
     );
   }
 
+  Future<void> _openFilterSheet(bool hasGps) async {
+    FocusScope.of(context).unfocus();
+    Price? draftPrice = _price;
+    double? draftRadius = _radiusKm;
+    _SortMode draftSort = _sortMode;
+    final draftFacilities = Set<_FacilityFilter>.from(_selectedFacilities);
+
+    final applied = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (sheetContext) {
+        return StatefulBuilder(
+          builder: (context, setSheetState) {
+            return SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 40,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: AppColors.line,
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Row(
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              'Filter & Urutkan',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () {
+                              setSheetState(() {
+                                draftPrice = null;
+                                draftRadius = null;
+                                draftSort = _SortMode.defaultOrNearest;
+                                draftFacilities.clear();
+                              });
+                            },
+                            child: const Text('Reset'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      const Text('Urutkan', style: sectionTitle),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 7,
+                        runSpacing: 6,
+                        children: [
+                          _FilterChip(
+                            label: hasGps ? 'Terdekat (GPS)' : 'Terbaru',
+                            selected: draftSort == _SortMode.defaultOrNearest,
+                            onPressed: () => setSheetState(
+                              () => draftSort = _SortMode.defaultOrNearest,
+                            ),
+                          ),
+                          _FilterChip(
+                            label: 'Rating tertinggi',
+                            selected: draftSort == _SortMode.highestRating,
+                            onPressed: () => setSheetState(
+                              () => draftSort = _SortMode.highestRating,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      const Text('Rentang harga', style: sectionTitle),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 7,
+                        runSpacing: 6,
+                        children: [
+                          _FilterChip(
+                            label: 'Semua',
+                            selected: draftPrice == null,
+                            onPressed: () =>
+                                setSheetState(() => draftPrice = null),
+                          ),
+                          for (final price in Price.values)
+                            _FilterChip(
+                              label: '${price.label} (${price.shortLabel})',
+                              selected: draftPrice == price,
+                              onPressed: () =>
+                                  setSheetState(() => draftPrice = price),
+                            ),
+                        ],
+                      ),
+                      if (hasGps) ...[
+                        const SizedBox(height: 16),
+                        const Text(
+                          'Radius dari lokasi saya',
+                          style: sectionTitle,
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 7,
+                          runSpacing: 6,
+                          children: [
+                            for (final km in _radiusOptionsKm)
+                              _FilterChip(
+                                label: km == null
+                                    ? 'Semua jarak'
+                                    : '≤ ${km.toInt()} km',
+                                selected: draftRadius == km,
+                                onPressed: () =>
+                                    setSheetState(() => draftRadius = km),
+                              ),
+                          ],
+                        ),
+                      ],
+                      const SizedBox(height: 16),
+                      const Text('Fasilitas', style: sectionTitle),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 7,
+                        runSpacing: 6,
+                        children: [
+                          for (final facility in _FacilityFilter.values)
+                            _FilterChip(
+                              label: facility.label,
+                              selected: draftFacilities.contains(facility),
+                              onPressed: () => setSheetState(() {
+                                if (!draftFacilities.add(facility)) {
+                                  draftFacilities.remove(facility);
+                                }
+                              }),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 20),
+                      FilledButton(
+                        onPressed: () => Navigator.of(sheetContext).pop(true),
+                        child: const Text('Terapkan filter'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    if (applied == true && mounted) {
+      setState(() {
+        _price = draftPrice;
+        _radiusKm = draftRadius;
+        _sortMode = draftSort;
+        _selectedFacilities
+          ..clear()
+          ..addAll(draftFacilities);
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final query = _search.text.trim().toLowerCase();
     final hasGps = widget.locationResult?.hasCoordinates == true;
+    final now = DateTime.now();
 
-    final filtered = <(Spot, double?)>[];
+    final filtered = <(Spot, double?, OpenStatus?)>[];
     for (final spot in widget.spots) {
+      if (_spotType != null && spot.spotType != _spotType) continue;
+      if (_onlyFavorites && !widget.favoriteIds.contains(spot.id)) continue;
+
+      final openStatus = parseOpenStatus(spot.hours, now: now);
+      if (_onlyOpenNow && openStatus?.isOpen != true) continue;
+
       final matchesPrice = _price == null || spot.price == _price;
       final matchesQuery =
           spot.name.toLowerCase().contains(query) ||
           spot.address.toLowerCase().contains(query);
       if (!matchesPrice || !matchesQuery) continue;
 
+      if (_selectedFacilities.isNotEmpty) {
+        final hasAll = _selectedFacilities.every(
+          (filter) => filter.matches(spot.facilities),
+        );
+        if (!hasAll) continue;
+      }
+
       final distance = _distanceFor(spot);
       if (hasGps && _radiusKm != null) {
         if (distance == null || distance > _radiusKm! * 1000) continue;
       }
-      filtered.add((spot, distance));
+      filtered.add((spot, distance, openStatus));
     }
 
     if (_sortMode == _SortMode.highestRating) {
@@ -114,6 +363,7 @@ class _DirectoryScreenState extends State<DirectoryScreen> {
     }
 
     final bottomPadding = max(96.0, MediaQuery.paddingOf(context).bottom + 12);
+    final filterCount = _sheetFilterCount;
 
     return PageWidth(
       child: RefreshIndicator(
@@ -148,22 +398,53 @@ class _DirectoryScreenState extends State<DirectoryScreen> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 7,
-                    runSpacing: 2,
-                    children: [
-                      _FilterChip(
-                        label: 'Semua',
-                        selected: _price == null,
-                        onPressed: () => setState(() => _price = null),
-                      ),
-                      for (final price in Price.values)
-                        _FilterChip(
-                          label: '${price.label} (${price.shortLabel})',
-                          selected: _price == price,
-                          onPressed: () => setState(() => _price = price),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        _FilterTriggerChip(
+                          activeCount: filterCount,
+                          onPressed: () => _openFilterSheet(hasGps),
                         ),
-                    ],
+                        const SizedBox(width: 7),
+                        _FilterChip(
+                          label: 'Semua',
+                          selected:
+                              _spotType == null &&
+                              !_onlyFavorites &&
+                              !_onlyOpenNow,
+                          onPressed: () => setState(() {
+                            _spotType = null;
+                            _onlyFavorites = false;
+                            _onlyOpenNow = false;
+                          }),
+                        ),
+                        for (final type in SpotType.values) ...[
+                          const SizedBox(width: 7),
+                          _FilterChip(
+                            label: type.label,
+                            selected: _spotType == type,
+                            onPressed: () => setState(
+                              () => _spotType = _spotType == type ? null : type,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(width: 7),
+                        _FilterChip(
+                          label: 'Buka sekarang',
+                          selected: _onlyOpenNow,
+                          onPressed: () =>
+                              setState(() => _onlyOpenNow = !_onlyOpenNow),
+                        ),
+                        const SizedBox(width: 7),
+                        _FilterChip(
+                          label: 'Favorit',
+                          selected: _onlyFavorites,
+                          onPressed: () =>
+                              setState(() => _onlyFavorites = !_onlyFavorites),
+                        ),
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 10),
                   _LocationBar(
@@ -172,51 +453,36 @@ class _DirectoryScreenState extends State<DirectoryScreen> {
                     message: widget.locationResult?.message,
                     onRefresh: widget.onRefreshLocation,
                   ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 7,
-                    runSpacing: 2,
+                  const SizedBox(height: 12),
+                  Row(
                     children: [
-                      _FilterChip(
-                        label: hasGps ? 'Urut: Terdekat' : 'Urut: Terbaru',
-                        selected: _sortMode == _SortMode.defaultOrNearest,
-                        onPressed: () => setState(
-                          () => _sortMode = _SortMode.defaultOrNearest,
+                      Expanded(
+                        child: Text(
+                          '${filtered.length} rekomendasi',
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.muted,
+                          ),
                         ),
                       ),
-                      _FilterChip(
-                        label: 'Urut: Rating tertinggi',
-                        selected: _sortMode == _SortMode.highestRating,
-                        onPressed: () =>
-                            setState(() => _sortMode = _SortMode.highestRating),
-                      ),
-                    ],
-                  ),
-                  if (hasGps) ...[
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 7,
-                      runSpacing: 2,
-                      children: [
-                        for (final km in _radiusOptionsKm)
-                          _FilterChip(
-                            label: km == null
-                                ? 'Semua jarak'
-                                : '≤ ${km.toInt()} km',
-                            selected: _radiusKm == km,
-                            onPressed: () => setState(() => _radiusKm = km),
+                      if (filterCount > 0 ||
+                          _spotType != null ||
+                          _onlyFavorites ||
+                          _onlyOpenNow)
+                        TextButton(
+                          onPressed: _clearFilters,
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2,
+                            ),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           ),
-                      ],
-                    ),
-                  ],
-                  const SizedBox(height: 15),
-                  Text(
-                    '${filtered.length} rekomendasi',
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.muted,
-                    ),
+                          child: const Text('Reset'),
+                        ),
+                    ],
                   ),
                   const SizedBox(height: 11),
                 ],
@@ -256,12 +522,15 @@ class _DirectoryScreenState extends State<DirectoryScreen> {
                   itemCount: filtered.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 14),
                   itemBuilder: (context, index) {
-                    final (spot, distance) = filtered[index];
+                    final (spot, distance, openStatus) = filtered[index];
                     return _SpotCard(
                       spot: spot,
+                      isFavorite: widget.favoriteIds.contains(spot.id),
+                      openStatus: openStatus,
                       distanceLabel: distance == null
                           ? null
                           : widget.locationService.formatDistance(distance),
+                      onToggleFavorite: () => widget.onToggleFavorite(spot.id),
                       onTap: () => widget.onOpenSpot(spot),
                     );
                   },
@@ -375,6 +644,40 @@ class _LocationBar extends StatelessWidget {
   }
 }
 
+class _FilterTriggerChip extends StatelessWidget {
+  const _FilterTriggerChip({
+    required this.activeCount,
+    required this.onPressed,
+  });
+
+  final int activeCount;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final active = activeCount > 0;
+    return ActionChip(
+      onPressed: onPressed,
+      avatar: Icon(
+        Icons.tune_rounded,
+        size: 16,
+        color: active ? Colors.white : AppColors.ink,
+      ),
+      label: Text(active ? 'Filter ($activeCount)' : 'Filter'),
+      labelPadding: const EdgeInsets.only(right: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      backgroundColor: active ? AppColors.blue : Colors.white,
+      labelStyle: TextStyle(
+        color: active ? Colors.white : AppColors.ink,
+        fontSize: 12,
+        fontWeight: FontWeight.w700,
+      ),
+      side: BorderSide(color: active ? AppColors.blue : AppColors.line),
+      shape: const StadiumBorder(),
+    );
+  }
+}
+
 class _FilterChip extends StatelessWidget {
   const _FilterChip({
     required this.label,
@@ -411,12 +714,18 @@ class _FilterChip extends StatelessWidget {
 class _SpotCard extends StatelessWidget {
   const _SpotCard({
     required this.spot,
+    required this.isFavorite,
+    required this.onToggleFavorite,
     required this.onTap,
+    this.openStatus,
     this.distanceLabel,
   });
 
   final Spot spot;
+  final bool isFavorite;
+  final OpenStatus? openStatus;
   final String? distanceLabel;
+  final VoidCallback onToggleFavorite;
   final VoidCallback onTap;
 
   @override
@@ -448,12 +757,47 @@ class _SpotCard extends StatelessWidget {
                       text: '${spot.price.label} · ${spot.price.shortLabel}',
                     ),
                   ),
-                  if (spot.isOwn)
-                    const Positioned(
-                      top: 12,
-                      right: 12,
-                      child: _CoverLabel(text: 'Milik kamu'),
+                  Positioned(
+                    top: 10,
+                    right: 10,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (openStatus != null) ...[
+                          _CoverLabel(
+                            text: openStatus!.label,
+                            backgroundColor: openStatus!.isOpen
+                                ? const Color(0xE615803D)
+                                : const Color(0xE6475569),
+                          ),
+                          const SizedBox(width: 6),
+                        ] else if (spot.isOwn) ...[
+                          const _CoverLabel(text: 'Milik kamu'),
+                          const SizedBox(width: 6),
+                        ],
+                        Material(
+                          color: Colors.white.withValues(alpha: 0.92),
+                          shape: const CircleBorder(),
+                          child: InkWell(
+                            customBorder: const CircleBorder(),
+                            onTap: onToggleFavorite,
+                            child: Padding(
+                              padding: const EdgeInsets.all(6),
+                              child: Icon(
+                                isFavorite
+                                    ? Icons.favorite_rounded
+                                    : Icons.favorite_border_rounded,
+                                size: 18,
+                                color: isFavorite
+                                    ? _favoriteColor
+                                    : AppColors.ink,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
+                  ),
                 ],
               ),
             ),
@@ -462,6 +806,8 @@ class _SpotCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  SpotTypeBadge(spotType: spot.spotType),
+                  const SizedBox(height: 8),
                   Row(
                     children: [
                       Expanded(
@@ -527,7 +873,7 @@ class _SpotCard extends StatelessWidget {
                         const Icon(
                           Icons.star_rounded,
                           size: 15,
-                          color: Color(0xFFF59E0B),
+                          color: _starColor,
                         ),
                         const SizedBox(width: 3),
                         Text(
@@ -563,15 +909,16 @@ class _SpotCard extends StatelessWidget {
 }
 
 class _CoverLabel extends StatelessWidget {
-  const _CoverLabel({required this.text});
+  const _CoverLabel({required this.text, this.backgroundColor});
 
   final String text;
+  final Color? backgroundColor;
 
   @override
   Widget build(BuildContext context) {
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: AppColors.ink.withValues(alpha: 0.91),
+        color: backgroundColor ?? AppColors.ink.withValues(alpha: 0.91),
         borderRadius: BorderRadius.circular(30),
       ),
       child: Padding(
@@ -703,7 +1050,7 @@ class _EmptyResults extends StatelessWidget {
           const Text('Spot belum ditemukan', style: sectionTitle),
           const SizedBox(height: 5),
           const Text(
-            'Coba kata kunci lain atau tampilkan semua harga.',
+            'Coba ubah kata kunci atau reset filter yang aktif.',
             textAlign: TextAlign.center,
             style: TextStyle(color: AppColors.muted),
           ),

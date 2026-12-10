@@ -1,27 +1,39 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../services/hours_parser.dart';
 import '../spot.dart';
 import '../widgets/ui.dart';
 
 const _starColor = Color(0xFFF59E0B);
+const _favoriteColor = Color(0xFFE11D48);
 
 class SpotDetailScreen extends StatefulWidget {
   const SpotDetailScreen({
     super.key,
     required this.spot,
     this.added = false,
+    this.isFavorite = false,
+    this.onToggleFavorite,
     this.onRate,
+    this.onReport,
   });
 
   final Spot spot;
   final bool added;
+  final bool isFavorite;
+  final VoidCallback? onToggleFavorite;
   final Future<RatingUpdateResult> Function(AspectRating rating)? onRate;
+  final Future<void> Function(String reason)? onReport;
 
   @override
   State<SpotDetailScreen> createState() => _SpotDetailScreenState();
 }
 
 class _SpotDetailScreenState extends State<SpotDetailScreen> {
+  late bool _isFavorite = widget.isFavorite;
   late RatingSummary _summary = widget.spot.ratingSummary;
   late AspectRating? _myRating = widget.spot.myRating;
 
@@ -33,6 +45,25 @@ class _SpotDetailScreenState extends State<SpotDetailScreen> {
 
   bool get _canSubmit =>
       !_submitting && _wifi > 0 && _power > 0 && _comfort > 0 && _price > 0;
+
+  void _handleToggleFavorite() {
+    widget.onToggleFavorite?.call();
+    setState(() => _isFavorite = !_isFavorite);
+  }
+
+  Future<void> _openGoogleMaps() async {
+    final spot = widget.spot;
+    if (!spot.hasCoordinates) return;
+    final uri = Uri.parse(
+      'https://www.google.com/maps/search/?api=1&query=${spot.lat},${spot.lng}',
+    );
+    final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!launched && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Tidak dapat membuka Google Maps.')),
+      );
+    }
+  }
 
   Future<void> _submitRating() async {
     final onRate = widget.onRate;
@@ -73,6 +104,121 @@ class _SpotDetailScreenState extends State<SpotDetailScreen> {
     }
   }
 
+  Future<void> _showReportDialog() async {
+    final onReport = widget.onReport;
+    if (onReport == null) return;
+
+    const presets = [
+      'Tempat sudah tutup permanen',
+      'Alamat atau titik peta tidak sesuai',
+      'Informasi fasilitas tidak akurat',
+      'Foto atau konten tidak pantas',
+    ];
+    String? selectedReason = presets.first;
+    final customController = TextEditingController();
+    var sending = false;
+
+    final submitted = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: const Text('Laporkan spot'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'Pilih alasan laporan agar data direktori tetap akurat:',
+                      style: TextStyle(fontSize: 13, color: AppColors.muted),
+                    ),
+                    const SizedBox(height: 10),
+                    for (final option in presets)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: ChoiceChip(
+                          label: Text(option),
+                          selected: selectedReason == option,
+                          onSelected: sending
+                              ? null
+                              : (_) => setDialogState(
+                                  () => selectedReason = option,
+                                ),
+                        ),
+                      ),
+                    const SizedBox(height: 6),
+                    TextField(
+                      controller: customController,
+                      enabled: !sending,
+                      maxLength: 200,
+                      maxLines: 2,
+                      decoration: const InputDecoration(
+                        labelText: 'Detail tambahan (opsional)',
+                        hintText: 'Tulis alasan lain jika perlu',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: sending
+                      ? null
+                      : () => Navigator.of(dialogContext).pop(false),
+                  child: const Text('Batal'),
+                ),
+                FilledButton(
+                  onPressed: sending
+                      ? null
+                      : () async {
+                          final extra = customController.text.trim();
+                          final reason = extra.isNotEmpty
+                              ? '${selectedReason ?? 'Laporan'}: $extra'
+                              : (selectedReason ?? '');
+                          if (reason.trim().length < 3) return;
+                          setDialogState(() => sending = true);
+                          try {
+                            await onReport(reason);
+                            if (dialogContext.mounted) {
+                              Navigator.of(dialogContext).pop(true);
+                            }
+                          } on Exception catch (error) {
+                            setDialogState(() => sending = false);
+                            if (mounted) {
+                              ScaffoldMessenger.of(this.context).showSnackBar(
+                                SnackBar(content: Text(error.toString())),
+                              );
+                            }
+                          }
+                        },
+                  child: sending
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text('Kirim laporan'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+    customController.dispose();
+
+    if (submitted == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Terima kasih, laporan sudah dikirim.')),
+      );
+    }
+  }
+
   Future<void> _confirmDelete(BuildContext context) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -102,10 +248,29 @@ class _SpotDetailScreenState extends State<SpotDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final spot = widget.spot;
+    final openStatus = parseOpenStatus(spot.hours);
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Detail spot'),
         actions: [
+          if (widget.onToggleFavorite != null)
+            IconButton(
+              onPressed: _handleToggleFavorite,
+              tooltip: _isFavorite ? 'Hapus dari favorit' : 'Simpan ke favorit',
+              icon: Icon(
+                _isFavorite
+                    ? Icons.favorite_rounded
+                    : Icons.favorite_border_rounded,
+                color: _isFavorite ? _favoriteColor : AppColors.muted,
+              ),
+            ),
+          if (!spot.isOwn && widget.onReport != null)
+            IconButton(
+              onPressed: _showReportDialog,
+              tooltip: 'Laporkan spot',
+              icon: const Icon(Icons.flag_outlined, color: AppColors.muted),
+            ),
           if (spot.isOwn)
             IconButton(
               onPressed: () => _confirmDelete(context),
@@ -115,7 +280,7 @@ class _SpotDetailScreenState extends State<SpotDetailScreen> {
                 color: Theme.of(context).colorScheme.error,
               ),
             ),
-          if (spot.isOwn) const SizedBox(width: 6),
+          const SizedBox(width: 6),
         ],
       ),
       body: SafeArea(
@@ -137,6 +302,16 @@ class _SpotDetailScreenState extends State<SpotDetailScreen> {
                       ),
                       const SizedBox(height: 15),
                     ],
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        SpotTypeBadge(spotType: spot.spotType),
+                        if (openStatus != null)
+                          _OpenStatusBadge(status: openStatus),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
                     Text(
                       spot.name,
                       style: const TextStyle(
@@ -204,6 +379,59 @@ class _SpotDetailScreenState extends State<SpotDetailScreen> {
                         style: const TextStyle(
                           fontSize: 12,
                           color: AppColors.muted,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(14),
+                        child: Container(
+                          height: 165,
+                          decoration: BoxDecoration(
+                            border: Border.all(color: AppColors.line),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: IgnorePointer(
+                            child: FlutterMap(
+                              options: MapOptions(
+                                initialCenter: LatLng(spot.lat!, spot.lng!),
+                                initialZoom: 16,
+                                interactionOptions: const InteractionOptions(
+                                  flags: InteractiveFlag.none,
+                                ),
+                              ),
+                              children: [
+                                TileLayer(
+                                  urlTemplate:
+                                      'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                                  userAgentPackageName:
+                                      'id.titiknugas.titik_nugas',
+                                ),
+                                MarkerLayer(
+                                  markers: [
+                                    Marker(
+                                      point: LatLng(spot.lat!, spot.lng!),
+                                      width: 42,
+                                      height: 42,
+                                      child: const Icon(
+                                        Icons.location_pin,
+                                        color: AppColors.blue,
+                                        size: 40,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          onPressed: _openGoogleMaps,
+                          icon: const Icon(Icons.directions_outlined),
+                          label: const Text('Buka di Google Maps'),
                         ),
                       ),
                     ],
@@ -275,6 +503,50 @@ class _SpotDetailScreenState extends State<SpotDetailScreen> {
     }
     if (spot.contributor.isEmpty) return 'Rekomendasi kamu';
     return 'Ditambahkan oleh ${spot.contributor}';
+  }
+}
+
+class _OpenStatusBadge extends StatelessWidget {
+  const _OpenStatusBadge({required this.status});
+
+  final OpenStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = status.isOpen
+        ? const Color(0xFFDCFCE7)
+        : const Color(0xFFE2E8F0);
+    final fg = status.isOpen
+        ? const Color(0xFF15803D)
+        : const Color(0xFF475569);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              status.isOpen ? Icons.circle : Icons.schedule_rounded,
+              size: status.isOpen ? 8 : 13,
+              color: fg,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              status.label,
+              style: TextStyle(
+                color: fg,
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 

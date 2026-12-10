@@ -12,6 +12,7 @@ void main() {
         'lat': -7.9522,
         'lng': 112.6137,
         'price_category': 'medium',
+        'spot_type': 'wfa_space',
         'open_hours': '08.00-22.00',
         'facilities': ['Wi-Fi', 'Colokan'],
         'photo_url': 'https://apitn.qrisync.net/uploads/spot-1.jpg',
@@ -33,6 +34,7 @@ void main() {
       final own = Spot.fromJson(json, currentDeviceId: 'tn-123');
       expect(own.id, 'spot-1');
       expect(own.price, Price.medium);
+      expect(own.spotType, SpotType.wfaSpace);
       expect(own.isOwn, isTrue);
       expect(own.hasCoordinates, isTrue);
       expect(own.photoUrl, 'https://apitn.qrisync.net/uploads/spot-1.jpg');
@@ -64,6 +66,7 @@ void main() {
       };
 
       final spot = Spot.fromJson(json);
+      expect(spot.spotType, SpotType.cafeWfc);
       expect(spot.ratingSummary.hasRatings, isFalse);
       expect(spot.ratingSummary.count, 0);
       expect(spot.myRating, isNull);

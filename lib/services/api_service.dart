@@ -63,6 +63,7 @@ class ApiService {
     required String name,
     required String address,
     required Price price,
+    required SpotType spotType,
     required double lat,
     required double lng,
     required String hours,
@@ -77,6 +78,7 @@ class ApiService {
       ..fields['name'] = name
       ..fields['address'] = address
       ..fields['price_category'] = price == Price.medium ? 'medium' : 'cheap'
+      ..fields['spot_type'] = spotType.apiValue
       ..fields['device_id'] = deviceId
       ..fields['lat'] = lat.toString()
       ..fields['lng'] = lng.toString()
@@ -175,6 +177,32 @@ class ApiService {
     } on Exception {
       throw const ApiException(
         'Gagal menghapus spot di server. Periksa koneksi internet lalu coba lagi.',
+      );
+    }
+  }
+
+  Future<void> reportSpot({
+    required String spotId,
+    required String reason,
+    required String deviceId,
+  }) async {
+    final uri = Uri.parse('$baseUrl/api/v1/spots/$spotId/reports');
+    try {
+      final response = await _client
+          .post(
+            uri,
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'reason': reason, 'device_id': deviceId}),
+          )
+          .timeout(_timeout);
+      if (response.statusCode != 200 && response.statusCode != 201) {
+        throw ApiException(_extractError(response.body, response.statusCode));
+      }
+    } on ApiException {
+      rethrow;
+    } on Exception {
+      throw const ApiException(
+        'Gagal mengirim laporan ke server. Periksa koneksi internet lalu coba lagi.',
       );
     }
   }

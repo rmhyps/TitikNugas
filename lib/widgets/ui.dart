@@ -107,7 +107,7 @@ class FacilityTags extends StatelessWidget {
     if (name.contains('wi-fi') || name.contains('wifi')) return Icons.wifi;
     if (name.contains('colokan')) return Icons.electrical_services_outlined;
     if (name.contains('rokok')) return Icons.smoke_free_outlined;
-    if (name.contains('ac')) return Icons.ac_unit_rounded;
+    if (RegExp(r'\bac\b|ber-ac').hasMatch(name)) return Icons.ac_unit_rounded;
     if (name.contains('tenang')) return Icons.volume_off_outlined;
     if (name.contains('outdoor')) return Icons.park_outlined;
     if (name.contains('meja')) return Icons.table_restaurant_outlined;
@@ -149,6 +149,46 @@ class FacilityTags extends StatelessWidget {
             ),
           ),
       ],
+    );
+  }
+}
+
+class SpotTypeBadge extends StatelessWidget {
+  const SpotTypeBadge({super.key, required this.spotType});
+
+  final SpotType spotType;
+
+  IconData get _icon => switch (spotType) {
+    SpotType.cafeWfc => Icons.coffee_outlined,
+    SpotType.wfaSpace => Icons.laptop_mac_rounded,
+    SpotType.library => Icons.menu_book_rounded,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: AppColors.paleBlue,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(_icon, size: 13, color: AppColors.blue),
+            const SizedBox(width: 5),
+            Text(
+              spotType.label,
+              style: const TextStyle(
+                color: AppColors.blue,
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

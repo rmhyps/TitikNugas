@@ -90,6 +90,7 @@ class _HomeScreenState extends State<_HomeScreen> {
   final _apiService = ApiService();
 
   List<Spot> _spots = const [];
+  Set<String> _favoriteIds = const {};
   String _deviceId = '';
   ContributorProfile _profile = const ContributorProfile();
   LocationResult? _locationResult;
@@ -108,12 +109,23 @@ class _HomeScreenState extends State<_HomeScreen> {
   Future<void> _bootstrap() async {
     final deviceId = await _prefsService.getOrCreateDeviceId();
     final profile = await _prefsService.loadProfile();
+    final favorites = await _prefsService.loadFavoriteIds();
     if (!mounted) return;
     setState(() {
       _deviceId = deviceId;
       _profile = profile;
+      _favoriteIds = favorites;
     });
     await _refreshSpots();
+  }
+
+  Future<void> _toggleFavorite(String spotId) async {
+    final updated = Set<String>.from(_favoriteIds);
+    if (!updated.add(spotId)) {
+      updated.remove(spotId);
+    }
+    setState(() => _favoriteIds = updated);
+    await _prefsService.saveFavoriteIds(updated);
   }
 
   Future<void> _refreshSpots() async {
@@ -172,12 +184,13 @@ class _HomeScreenState extends State<_HomeScreen> {
             name: input.name,
             address: input.address,
             price: input.price,
+            spotType: input.spotType,
             lat: input.lat,
             lng: input.lng,
             hours: input.hours,
             facilities: input.facilities,
             note: input.note,
-            contributor: _profile.name,
+            contributor: input.isAnonymous ? 'Anonim' : _profile.name,
             deviceId: _deviceId,
             photoBytes: input.photoBytes,
           ),
@@ -218,6 +231,17 @@ class _HomeScreenState extends State<_HomeScreen> {
     return result;
   }
 
+  Future<void> _reportSpot(Spot spot, String reason) async {
+    if (_deviceId.isEmpty) {
+      _deviceId = await _prefsService.getOrCreateDeviceId();
+    }
+    await _apiService.reportSpot(
+      spotId: spot.id,
+      reason: reason,
+      deviceId: _deviceId,
+    );
+  }
+
   Future<void> _openSpot(Spot spot, {bool added = false}) async {
     ScaffoldMessenger.of(context).removeCurrentSnackBar();
     final deleted = await Navigator.of(context).push<bool>(
@@ -225,7 +249,10 @@ class _HomeScreenState extends State<_HomeScreen> {
         builder: (_) => SpotDetailScreen(
           spot: spot,
           added: added,
+          isFavorite: _favoriteIds.contains(spot.id),
+          onToggleFavorite: () => _toggleFavorite(spot.id),
           onRate: (rating) => _rateSpot(spot, rating),
+          onReport: (reason) => _reportSpot(spot, reason),
         ),
       ),
     );
@@ -268,6 +295,8 @@ class _HomeScreenState extends State<_HomeScreen> {
           children: [
             DirectoryScreen(
               spots: _spots,
+              favoriteIds: _favoriteIds,
+              onToggleFavorite: _toggleFavorite,
               onOpenSpot: _openSpot,
               locationResult: _locationResult,
               loadingLocation: _loadingLocation,
