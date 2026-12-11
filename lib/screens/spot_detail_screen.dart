@@ -17,6 +17,7 @@ class SpotDetailScreen extends StatefulWidget {
     this.added = false,
     this.isFavorite = false,
     this.onToggleFavorite,
+    this.onToggleVisited,
     this.onRate,
     this.onReport,
   });
@@ -25,6 +26,7 @@ class SpotDetailScreen extends StatefulWidget {
   final bool added;
   final bool isFavorite;
   final VoidCallback? onToggleFavorite;
+  final Future<VisitUpdateResult> Function(bool visited)? onToggleVisited;
   final Future<RatingUpdateResult> Function(AspectRating rating)? onRate;
   final Future<void> Function(String reason)? onReport;
 
@@ -34,6 +36,9 @@ class SpotDetailScreen extends StatefulWidget {
 
 class _SpotDetailScreenState extends State<SpotDetailScreen> {
   late bool _isFavorite = widget.isFavorite;
+  late bool _isVisited = widget.spot.isVisited;
+  late DateTime? _visitedAt = widget.spot.visitedAt;
+  bool _togglingVisit = false;
   late RatingSummary _summary = widget.spot.ratingSummary;
   late AspectRating? _myRating = widget.spot.myRating;
 
@@ -49,6 +54,24 @@ class _SpotDetailScreenState extends State<SpotDetailScreen> {
   void _handleToggleFavorite() {
     widget.onToggleFavorite?.call();
     setState(() => _isFavorite = !_isFavorite);
+  }
+
+  Future<void> _handleToggleVisited() async {
+    final onToggleVisited = widget.onToggleVisited;
+    if (onToggleVisited == null || _togglingVisit) return;
+
+    setState(() => _togglingVisit = true);
+    try {
+      final result = await onToggleVisited(!_isVisited);
+      if (!mounted) return;
+      setState(() {
+        _isVisited = result.isVisited;
+        _visitedAt = result.visitedAt;
+        _togglingVisit = false;
+      });
+    } on Exception {
+      if (mounted) setState(() => _togglingVisit = false);
+    }
   }
 
   Future<void> _openGoogleMaps() async {
@@ -329,6 +352,15 @@ class _SpotDetailScreenState extends State<SpotDetailScreen> {
                         fontSize: 13,
                       ),
                     ),
+                    if (widget.onToggleVisited != null) ...[
+                      const SizedBox(height: 15),
+                      _VisitStatusCard(
+                        isVisited: _isVisited,
+                        visitedAt: _visitedAt,
+                        loading: _togglingVisit,
+                        onToggle: _handleToggleVisited,
+                      ),
+                    ],
                     const SizedBox(height: 17),
                     LayoutBuilder(
                       builder: (context, constraints) {
@@ -503,6 +535,95 @@ class _SpotDetailScreenState extends State<SpotDetailScreen> {
     }
     if (spot.contributor.isEmpty) return 'Rekomendasi kamu';
     return 'Ditambahkan oleh ${spot.contributor}';
+  }
+}
+
+class _VisitStatusCard extends StatelessWidget {
+  const _VisitStatusCard({
+    required this.isVisited,
+    required this.visitedAt,
+    required this.loading,
+    required this.onToggle,
+  });
+
+  final bool isVisited;
+  final DateTime? visitedAt;
+  final bool loading;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = isVisited ? const Color(0xFFF0FDF4) : Colors.white;
+    final borderColor = isVisited ? const Color(0xFFBBF7D0) : AppColors.line;
+    final accent = isVisited ? const Color(0xFF15803D) : AppColors.muted;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: borderColor),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            isVisited
+                ? Icons.check_circle_rounded
+                : Icons.check_circle_outline_rounded,
+            color: accent,
+            size: 22,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  isVisited ? 'Sudah dikunjungi' : 'Belum dikunjungi',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: isVisited ? const Color(0xFF15803D) : AppColors.ink,
+                  ),
+                ),
+                if (isVisited && visitedAt != null)
+                  Text(
+                    'Dicatat ${formatIndonesianDate(visitedAt!)}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppColors.muted,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          loading
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : isVisited
+              ? TextButton(
+                  onPressed: onToggle,
+                  style: TextButton.styleFrom(
+                    foregroundColor: AppColors.muted,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                  ),
+                  child: const Text('Batalkan'),
+                )
+              : FilledButton.tonal(
+                  onPressed: onToggle,
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 36),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                  ),
+                  child: const Text('Tandai sudah'),
+                ),
+        ],
+      ),
+    );
   }
 }
 

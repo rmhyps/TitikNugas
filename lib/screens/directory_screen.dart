@@ -12,6 +12,16 @@ const _starColor = Color(0xFFF59E0B);
 
 enum _SortMode { defaultOrNearest, highestRating }
 
+enum _VisitFilter {
+  all('Semua'),
+  visited('Sudah dikunjungi'),
+  unvisited('Belum dikunjungi');
+
+  const _VisitFilter(this.label);
+
+  final String label;
+}
+
 enum _FacilityFilter {
   wifi('Wi-Fi'),
   power('Colokan'),
@@ -51,7 +61,9 @@ class DirectoryScreen extends StatefulWidget {
     super.key,
     required this.spots,
     required this.favoriteIds,
+    required this.togglingVisitIds,
     required this.onToggleFavorite,
+    required this.onToggleVisited,
     required this.onOpenSpot,
     required this.locationService,
     required this.onRefreshLocation,
@@ -64,7 +76,9 @@ class DirectoryScreen extends StatefulWidget {
 
   final List<Spot> spots;
   final Set<String> favoriteIds;
+  final Set<String> togglingVisitIds;
   final ValueChanged<String> onToggleFavorite;
+  final ValueChanged<Spot> onToggleVisited;
   final ValueChanged<Spot> onOpenSpot;
   final LocationService locationService;
   final VoidCallback onRefreshLocation;
@@ -86,6 +100,7 @@ class _DirectoryScreenState extends State<DirectoryScreen> {
   Price? _price;
   double? _radiusKm;
   _SortMode _sortMode = _SortMode.defaultOrNearest;
+  _VisitFilter _visitFilter = _VisitFilter.all;
   final Set<_FacilityFilter> _selectedFacilities = {};
   bool _onlyFavorites = false;
   bool _onlyOpenNow = false;
@@ -101,6 +116,7 @@ class _DirectoryScreenState extends State<DirectoryScreen> {
     if (_price != null) count++;
     if (_radiusKm != null) count++;
     if (_sortMode != _SortMode.defaultOrNearest) count++;
+    if (_visitFilter != _VisitFilter.all) count++;
     count += _selectedFacilities.length;
     return count;
   }
@@ -112,6 +128,7 @@ class _DirectoryScreenState extends State<DirectoryScreen> {
       _price = null;
       _radiusKm = null;
       _sortMode = _SortMode.defaultOrNearest;
+      _visitFilter = _VisitFilter.all;
       _selectedFacilities.clear();
       _onlyFavorites = false;
       _onlyOpenNow = false;
@@ -136,6 +153,7 @@ class _DirectoryScreenState extends State<DirectoryScreen> {
     Price? draftPrice = _price;
     double? draftRadius = _radiusKm;
     _SortMode draftSort = _sortMode;
+    _VisitFilter draftVisit = _visitFilter;
     final draftFacilities = Set<_FacilityFilter>.from(_selectedFacilities);
 
     final applied = await showModalBottomSheet<bool>(
@@ -185,6 +203,7 @@ class _DirectoryScreenState extends State<DirectoryScreen> {
                                 draftPrice = null;
                                 draftRadius = null;
                                 draftSort = _SortMode.defaultOrNearest;
+                                draftVisit = _VisitFilter.all;
                                 draftFacilities.clear();
                               });
                             },
@@ -213,6 +232,22 @@ class _DirectoryScreenState extends State<DirectoryScreen> {
                               () => draftSort = _SortMode.highestRating,
                             ),
                           ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      const Text('Status kunjungan', style: sectionTitle),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 7,
+                        runSpacing: 6,
+                        children: [
+                          for (final mode in _VisitFilter.values)
+                            _FilterChip(
+                              label: mode.label,
+                              selected: draftVisit == mode,
+                              onPressed: () =>
+                                  setSheetState(() => draftVisit = mode),
+                            ),
                         ],
                       ),
                       const SizedBox(height: 16),
@@ -299,6 +334,7 @@ class _DirectoryScreenState extends State<DirectoryScreen> {
         _price = draftPrice;
         _radiusKm = draftRadius;
         _sortMode = draftSort;
+        _visitFilter = draftVisit;
         _selectedFacilities
           ..clear()
           ..addAll(draftFacilities);
@@ -316,6 +352,8 @@ class _DirectoryScreenState extends State<DirectoryScreen> {
     for (final spot in widget.spots) {
       if (_spotType != null && spot.spotType != _spotType) continue;
       if (_onlyFavorites && !widget.favoriteIds.contains(spot.id)) continue;
+      if (_visitFilter == _VisitFilter.visited && !spot.isVisited) continue;
+      if (_visitFilter == _VisitFilter.unvisited && spot.isVisited) continue;
 
       final openStatus = parseOpenStatus(spot.hours, now: now);
       if (_onlyOpenNow && openStatus?.isOpen != true) continue;
@@ -526,11 +564,13 @@ class _DirectoryScreenState extends State<DirectoryScreen> {
                     return _SpotCard(
                       spot: spot,
                       isFavorite: widget.favoriteIds.contains(spot.id),
+                      togglingVisit: widget.togglingVisitIds.contains(spot.id),
                       openStatus: openStatus,
                       distanceLabel: distance == null
                           ? null
                           : widget.locationService.formatDistance(distance),
                       onToggleFavorite: () => widget.onToggleFavorite(spot.id),
+                      onToggleVisited: () => widget.onToggleVisited(spot),
                       onTap: () => widget.onOpenSpot(spot),
                     );
                   },
@@ -715,7 +755,9 @@ class _SpotCard extends StatelessWidget {
   const _SpotCard({
     required this.spot,
     required this.isFavorite,
+    required this.togglingVisit,
     required this.onToggleFavorite,
+    required this.onToggleVisited,
     required this.onTap,
     this.openStatus,
     this.distanceLabel,
@@ -723,9 +765,11 @@ class _SpotCard extends StatelessWidget {
 
   final Spot spot;
   final bool isFavorite;
+  final bool togglingVisit;
   final OpenStatus? openStatus;
   final String? distanceLabel;
   final VoidCallback onToggleFavorite;
+  final VoidCallback onToggleVisited;
   final VoidCallback onTap;
 
   @override
@@ -806,7 +850,17 @@ class _SpotCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  SpotTypeBadge(spotType: spot.spotType),
+                  Row(
+                    children: [
+                      SpotTypeBadge(spotType: spot.spotType),
+                      const Spacer(),
+                      _VisitPillButton(
+                        isVisited: spot.isVisited,
+                        loading: togglingVisit,
+                        onTap: onToggleVisited,
+                      ),
+                    ],
+                  ),
                   const SizedBox(height: 8),
                   Row(
                     children: [
@@ -902,6 +956,65 @@ class _SpotCard extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _VisitPillButton extends StatelessWidget {
+  const _VisitPillButton({
+    required this.isVisited,
+    required this.loading,
+    required this.onTap,
+  });
+
+  final bool isVisited;
+  final bool loading;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = isVisited ? const Color(0xFFDCFCE7) : AppColors.background;
+    final border = isVisited ? const Color(0xFF86EFAC) : AppColors.line;
+    final fg = isVisited ? const Color(0xFF15803D) : AppColors.muted;
+
+    return Material(
+      color: bg,
+      shape: StadiumBorder(side: BorderSide(color: border)),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: loading ? null : onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (loading)
+                SizedBox(
+                  width: 13,
+                  height: 13,
+                  child: CircularProgressIndicator(strokeWidth: 1.8, color: fg),
+                )
+              else
+                Icon(
+                  isVisited
+                      ? Icons.check_circle_rounded
+                      : Icons.check_circle_outline_rounded,
+                  size: 14,
+                  color: fg,
+                ),
+              const SizedBox(width: 5),
+              Text(
+                isVisited ? 'Sudah' : 'Belum',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: fg,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

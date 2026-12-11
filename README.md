@@ -2,10 +2,14 @@
 
 Titik Nugas adalah aplikasi Flutter direktori tempat nugas dan kafe ramah kampus yang dikurasi langsung oleh mahasiswa. Fokusnya sederhana: bantu cari tempat belajar atau kerja dengan info yang benar-benar relevan buat nugas, mulai dari ketersediaan colokan, Wi-Fi, rentang harga, jam buka, sampai jarak dari lokasi kamu sekarang.
 
-Aplikasi ini tidak memakai halaman login yang ribet. Setiap perangkat otomatis punya `device_id` anonim yang tersimpan secara lokal, sehingga kamu bisa langsung menambah rekomendasi, memberi rating, menyimpan favorit, dan menghapus rekomendasi buatanmu sendiri.
+Pengguna masuk atau mendaftar akun memakai username dan password (autentikasi JWT Bearer ke backend FastAPI + MySQL), sehingga rekomendasi spot, rating 4 aspek, dan riwayat kunjungan tersimpan permanen dan sinkron per akun.
 
 ## Fitur Utama
 
+- **Login, Register & Manajemen Sesi**
+  Daftar akun baru (nama lengkap, program studi, username, password) atau masuk dengan akun yang sudah ada. Sesi otomatis terjaga lewat JWT token tersimpan, lengkap dengan edit profil dan tombol keluar di tab Profil.
+- **History Kunjungan (Sudah / Belum Dikunjungi)**
+  Tombol toggle simpel **Sudah / Belum** langsung di setiap kartu Direktori dan halaman Detail Spot untuk menandai tempat yang sudah pernah didatangi, lengkap dengan filter status kunjungan dan daftar **Riwayat kunjungan** di tab Profil.
 - **Direktori & Pencarian**
   Cari tempat berdasarkan nama atau alamat, lengkap dengan *pull-to-refresh* langsung dari server.
 - **3 Kategori Tipe Tempat**
@@ -29,10 +33,14 @@ Aplikasi Flutter terhubung ke backend REST API **FastAPI + MySQL 8.0** yang berj
 
 - Default endpoint API: `https://apitn.qrisync.net`
 - Endpoint utama:
-  - `GET /api/v1/spots` — daftar spot beserta ringkasan rating dan `my_rating` (via header `X-Device-Id`)
+  - `POST /api/v1/auth/register` & `POST /api/v1/auth/login` — pendaftaran dan login akun (JWT Bearer)
+  - `GET /api/v1/auth/me` & `PATCH /api/v1/auth/profile` — cek sesi aktif dan perbarui profil akun
+  - `GET /api/v1/spots` — daftar spot beserta ringkasan rating, `my_rating`, dan status kunjungan (`is_visited`, `visited_at`)
   - `POST /api/v1/spots` — tambah spot baru (`multipart/form-data`, termasuk foto sampul dan `spot_type`)
-  - `DELETE /api/v1/spots/{id}` — hapus spot milik sendiri (verifikasi `X-Device-Id`)
+  - `DELETE /api/v1/spots/{id}` — hapus spot milik akun sendiri
   - `POST /api/v1/spots/{id}/ratings` — simpan atau perbarui rating 4 aspek
+  - `POST /api/v1/spots/{id}/visit` & `DELETE /api/v1/spots/{id}/visit` — tandai atau batalkan status sudah dikunjungi
+  - `GET /api/v1/history` — daftar riwayat kunjungan akun
   - `POST /api/v1/spots/{id}/reports` — kirim laporan spot
 
 ## Struktur Folder `lib/`
@@ -43,11 +51,12 @@ lib/
 ├── app.dart                      # Tema, navigasi floating bar, dan state utama
 ├── spot.dart                     # Model Spot, Price, SpotType, RatingSummary, AspectRating
 ├── screens/
-│   ├── directory_screen.dart     # Daftar spot, chip kategori, dan Bottom Sheet filter
-│   ├── spot_detail_screen.dart   # Detail spot, mini-map, Google Maps, rating 4 aspek, laporan
+│   ├── auth_screen.dart          # Layar masuk dan daftar akun
+│   ├── directory_screen.dart     # Daftar spot, chip kategori, toggle kunjungan, dan Bottom Sheet filter
+│   ├── spot_detail_screen.dart   # Detail spot, mini-map, Google Maps, rating 4 aspek, kunjungan, laporan
 │   ├── add_spot_screen.dart      # Form tambah spot, kamera/galeri, sakelar anonim
 │   ├── pick_location_screen.dart # Pemilih titik koordinat pada peta OpenStreetMap
-│   └── profile_screen.dart       # Profil kontributor lokal
+│   └── profile_screen.dart       # Profil akun, riwayat kunjungan, dan logout
 ├── services/
 │   ├── api_service.dart          # Klien HTTP REST API ke backend
 │   ├── local_prefs_service.dart  # Penyimpanan lokal device_id, profil, dan favorit

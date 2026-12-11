@@ -30,6 +30,72 @@ enum SpotType {
   }
 }
 
+class AuthUser {
+  const AuthUser({
+    required this.id,
+    required this.username,
+    required this.name,
+    this.studyProgram = '',
+    this.createdAt,
+  });
+
+  factory AuthUser.fromJson(Map<String, dynamic> json) {
+    final createdAtRaw = json['created_at'] as String?;
+    return AuthUser(
+      id: json['id'].toString(),
+      username: (json['username'] as String? ?? '').trim(),
+      name: (json['name'] as String? ?? '').trim(),
+      studyProgram: (json['study_program'] as String? ?? '').trim(),
+      createdAt: createdAtRaw != null ? DateTime.tryParse(createdAtRaw) : null,
+    );
+  }
+
+  final String id;
+  final String username;
+  final String name;
+  final String studyProgram;
+  final DateTime? createdAt;
+
+  String get initials {
+    final words = name.trim().split(RegExp(r'\s+'));
+    if (words.first.isEmpty) return '';
+    return words
+        .take(2)
+        .map((word) => String.fromCharCode(word.runes.first))
+        .join()
+        .toUpperCase();
+  }
+
+  AuthUser copyWith({String? name, String? studyProgram}) {
+    return AuthUser(
+      id: id,
+      username: username,
+      name: name ?? this.name,
+      studyProgram: studyProgram ?? this.studyProgram,
+      createdAt: createdAt,
+    );
+  }
+}
+
+class AuthSession {
+  const AuthSession({required this.token, required this.user});
+
+  final String token;
+  final AuthUser user;
+}
+
+class VisitUpdateResult {
+  const VisitUpdateResult({
+    required this.spotId,
+    required this.isVisited,
+    this.visitedAt,
+  });
+
+  final String spotId;
+  final bool isVisited;
+  final DateTime? visitedAt;
+}
+
 class RatingSummary {
   const RatingSummary({
     this.count = 0,
@@ -124,14 +190,17 @@ class Spot {
     this.note = '',
     this.coverBytes,
     this.photoUrl,
+    this.ownerUserId,
     this.deviceId,
     this.createdAt,
     this.isOwn = false,
+    this.isVisited = false,
+    this.visitedAt,
     this.ratingSummary = const RatingSummary(),
     this.myRating,
   });
 
-  factory Spot.fromJson(Map<String, dynamic> json, {String? currentDeviceId}) {
+  factory Spot.fromJson(Map<String, dynamic> json, {String? currentUserId}) {
     final priceRaw = json['price_category'] as String? ?? 'cheap';
     final price = priceRaw == 'medium' ? Price.medium : Price.cheap;
     final spotType = SpotType.fromApi(json['spot_type'] as String?);
@@ -142,8 +211,10 @@ class Spot {
               .where((item) => item.isNotEmpty)
               .toList(growable: false)
         : const <String>[];
+    final ownerUserId = json['owner_user_id']?.toString();
     final deviceId = json['device_id'] as String?;
     final createdAtRaw = json['created_at'] as String?;
+    final visitedAtRaw = json['visited_at'] as String?;
     final rawSummary = json['rating_summary'];
     final rawMyRating = json['my_rating'];
 
@@ -160,12 +231,15 @@ class Spot {
       note: (json['note'] as String? ?? '').trim(),
       contributor: (json['contributor_name'] as String? ?? '').trim(),
       photoUrl: json['photo_url'] as String?,
+      ownerUserId: ownerUserId,
       deviceId: deviceId,
       createdAt: createdAtRaw != null ? DateTime.tryParse(createdAtRaw) : null,
       isOwn:
-          currentDeviceId != null &&
-          currentDeviceId.isNotEmpty &&
-          deviceId == currentDeviceId,
+          currentUserId != null &&
+          currentUserId.isNotEmpty &&
+          ownerUserId == currentUserId,
+      isVisited: json['is_visited'] == true,
+      visitedAt: visitedAtRaw != null ? DateTime.tryParse(visitedAtRaw) : null,
       ratingSummary: RatingSummary.fromJson(
         rawSummary is Map<String, dynamic> ? rawSummary : null,
       ),
@@ -188,15 +262,24 @@ class Spot {
   final String contributor;
   final Uint8List? coverBytes;
   final String? photoUrl;
+  final String? ownerUserId;
   final String? deviceId;
   final DateTime? createdAt;
   final bool isOwn;
+  final bool isVisited;
+  final DateTime? visitedAt;
   final RatingSummary ratingSummary;
   final AspectRating? myRating;
 
   bool get hasCoordinates => lat != null && lng != null;
 
-  Spot copyWith({RatingSummary? ratingSummary, AspectRating? myRating}) {
+  Spot copyWith({
+    RatingSummary? ratingSummary,
+    AspectRating? myRating,
+    bool? isVisited,
+    DateTime? visitedAt,
+    bool clearVisitedAt = false,
+  }) {
     return Spot(
       id: id,
       name: name,
@@ -211,28 +294,33 @@ class Spot {
       note: note,
       coverBytes: coverBytes,
       photoUrl: photoUrl,
+      ownerUserId: ownerUserId,
       deviceId: deviceId,
       createdAt: createdAt,
       isOwn: isOwn,
+      isVisited: isVisited ?? this.isVisited,
+      visitedAt: clearVisitedAt ? null : (visitedAt ?? this.visitedAt),
       ratingSummary: ratingSummary ?? this.ratingSummary,
       myRating: myRating ?? this.myRating,
     );
   }
 }
 
-class ContributorProfile {
-  const ContributorProfile({this.name = '', this.studyProgram = ''});
-
-  final String name;
-  final String studyProgram;
-
-  String get initials {
-    final words = name.trim().split(RegExp(r'\s+'));
-    if (words.first.isEmpty) return '';
-    return words
-        .take(2)
-        .map((word) => String.fromCharCode(word.runes.first))
-        .join()
-        .toUpperCase();
-  }
+String formatIndonesianDate(DateTime dateTime) {
+  final local = dateTime.toLocal();
+  const months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'Mei',
+    'Jun',
+    'Jul',
+    'Agu',
+    'Sep',
+    'Okt',
+    'Nov',
+    'Des',
+  ];
+  return '${local.day} ${months[local.month - 1]} ${local.year}';
 }

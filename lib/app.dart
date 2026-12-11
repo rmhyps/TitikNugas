@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'screens/add_spot_screen.dart';
+import 'screens/auth_screen.dart';
 import 'screens/directory_screen.dart';
 import 'screens/profile_screen.dart';
 import 'screens/spot_detail_screen.dart';
@@ -72,13 +73,196 @@ class TitikNugasApp extends StatelessWidget {
           ),
         ),
       ),
-      home: const _HomeScreen(),
+      home: const _AuthGate(),
+    );
+  }
+}
+
+class _AuthGate extends StatefulWidget {
+  const _AuthGate();
+
+  @override
+  State<_AuthGate> createState() => _AuthGateState();
+}
+
+class _AuthGateState extends State<_AuthGate> {
+  final _prefsService = const LocalPrefsService();
+  final _apiService = ApiService();
+
+  AuthSession? _session;
+  bool _checkingSession = true;
+  String? _restoreError;
+
+  @override
+  void initState() {
+    super.initState();
+    _restoreSession();
+  }
+
+  Future<void> _restoreSession() async {
+    setState(() {
+      _checkingSession = true;
+      _restoreError = null;
+    });
+    final token = await _prefsService.loadAuthToken();
+    if (!mounted) return;
+    if (token == null) {
+      setState(() {
+        _session = null;
+        _checkingSession = false;
+      });
+      return;
+    }
+
+    try {
+      final user = await _apiService.fetchMe(token: token);
+      if (!mounted) return;
+      setState(() {
+        _session = AuthSession(token: token, user: user);
+        _checkingSession = false;
+      });
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      if (error.isUnauthorized) {
+        await _prefsService.clearAuthToken();
+        if (!mounted) return;
+        setState(() {
+          _session = null;
+          _checkingSession = false;
+        });
+      } else {
+        setState(() {
+          _checkingSession = false;
+          _restoreError = error.message;
+        });
+      }
+    }
+  }
+
+  Future<void> _onAuthenticated(AuthSession session) async {
+    await _prefsService.saveAuthToken(session.token);
+    if (!mounted) return;
+    setState(() {
+      _session = session;
+      _restoreError = null;
+    });
+  }
+
+  Future<void> _logout() async {
+    await _prefsService.clearAuthToken();
+    if (!mounted) return;
+    setState(() {
+      _session = null;
+      _restoreError = null;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_checkingSession) {
+      return const Scaffold(
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircularProgressIndicator(),
+              SizedBox(height: 14),
+              Text(
+                'Memeriksa sesi login...',
+                style: TextStyle(color: AppColors.muted),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (_restoreError != null) {
+      return Scaffold(
+        body: SafeArea(
+          child: PageWidth(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(pageInset),
+                child: Container(
+                  padding: const EdgeInsets.all(22),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: AppColors.line),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Icon(
+                        Icons.cloud_off_rounded,
+                        size: 38,
+                        color: AppColors.blue,
+                      ),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Gagal memulihkan sesi',
+                        textAlign: TextAlign.center,
+                        style: sectionTitle,
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        _restoreError!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: AppColors.muted),
+                      ),
+                      const SizedBox(height: 16),
+                      FilledButton(
+                        onPressed: _restoreSession,
+                        child: const Text('Coba lagi'),
+                      ),
+                      const SizedBox(height: 8),
+                      TextButton(
+                        onPressed: _logout,
+                        child: const Text('Masuk dengan akun lain'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final session = _session;
+    if (session == null) {
+      return AuthScreen(
+        apiService: _apiService,
+        onAuthenticated: _onAuthenticated,
+      );
+    }
+
+    return _HomeScreen(
+      key: ValueKey(session.user.id),
+      session: session,
+      apiService: _apiService,
+      prefsService: _prefsService,
+      onLogout: _logout,
     );
   }
 }
 
 class _HomeScreen extends StatefulWidget {
-  const _HomeScreen();
+  const _HomeScreen({
+    super.key,
+    required this.session,
+    required this.apiService,
+    required this.prefsService,
+    required this.onLogout,
+  });
+
+  final AuthSession session;
+  final ApiService apiService;
+  final LocalPrefsService prefsService;
+  final VoidCallback onLogout;
 
   @override
   State<_HomeScreen> createState() => _HomeScreenState();
@@ -86,18 +270,18 @@ class _HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<_HomeScreen> {
   final _locationService = const LocationService();
-  final _prefsService = const LocalPrefsService();
-  final _apiService = ApiService();
 
+  late AuthUser _user = widget.session.user;
   List<Spot> _spots = const [];
   Set<String> _favoriteIds = const {};
-  String _deviceId = '';
-  ContributorProfile _profile = const ContributorProfile();
+  final Set<String> _togglingVisitIds = {};
   LocationResult? _locationResult;
   bool _loadingLocation = false;
   bool _loadingSpots = true;
   String? _spotsError;
   int _tab = 0;
+
+  String get _token => widget.session.token;
 
   @override
   void initState() {
@@ -107,16 +291,25 @@ class _HomeScreenState extends State<_HomeScreen> {
   }
 
   Future<void> _bootstrap() async {
-    final deviceId = await _prefsService.getOrCreateDeviceId();
-    final profile = await _prefsService.loadProfile();
-    final favorites = await _prefsService.loadFavoriteIds();
+    final favorites = await widget.prefsService.loadFavoriteIds(_user.id);
     if (!mounted) return;
-    setState(() {
-      _deviceId = deviceId;
-      _profile = profile;
-      _favoriteIds = favorites;
-    });
+    setState(() => _favoriteIds = favorites);
     await _refreshSpots();
+  }
+
+  bool _handleUnauthorized(Object error) {
+    if (error is ApiException && error.isUnauthorized) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Sesi login berakhir. Silakan masuk kembali.'),
+          ),
+        );
+      }
+      widget.onLogout();
+      return true;
+    }
+    return false;
   }
 
   Future<void> _toggleFavorite(String spotId) async {
@@ -125,13 +318,10 @@ class _HomeScreenState extends State<_HomeScreen> {
       updated.remove(spotId);
     }
     setState(() => _favoriteIds = updated);
-    await _prefsService.saveFavoriteIds(updated);
+    await widget.prefsService.saveFavoriteIds(_user.id, updated);
   }
 
   Future<void> _refreshSpots() async {
-    if (_deviceId.isEmpty) {
-      _deviceId = await _prefsService.getOrCreateDeviceId();
-    }
     if (mounted) {
       setState(() {
         _loadingSpots = true;
@@ -139,13 +329,17 @@ class _HomeScreenState extends State<_HomeScreen> {
       });
     }
     try {
-      final spots = await _apiService.fetchSpots(currentDeviceId: _deviceId);
+      final spots = await widget.apiService.fetchSpots(
+        token: _token,
+        currentUserId: _user.id,
+      );
       if (!mounted) return;
       setState(() {
         _spots = spots;
         _loadingSpots = false;
       });
     } on Exception catch (error) {
+      if (_handleUnauthorized(error)) return;
       if (!mounted) return;
       setState(() {
         _loadingSpots = false;
@@ -169,18 +363,73 @@ class _HomeScreenState extends State<_HomeScreen> {
     setState(() => _tab = tab);
   }
 
+  Future<VisitUpdateResult> _setSpotVisited(Spot spot, bool visited) async {
+    setState(() => _togglingVisitIds.add(spot.id));
+    try {
+      final result = await widget.apiService.setSpotVisited(
+        token: _token,
+        spotId: spot.id,
+        visited: visited,
+      );
+      if (mounted) {
+        setState(() {
+          _togglingVisitIds.remove(spot.id);
+          _spots = _spots
+              .map(
+                (item) => item.id == spot.id
+                    ? item.copyWith(
+                        isVisited: result.isVisited,
+                        visitedAt: result.visitedAt,
+                        clearVisitedAt: !result.isVisited,
+                      )
+                    : item,
+              )
+              .toList();
+        });
+        ScaffoldMessenger.of(context).removeCurrentSnackBar();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              result.isVisited
+                  ? '“${spot.name}” ditandai sudah dikunjungi.'
+                  : 'Status kunjungan “${spot.name}” dibatalkan.',
+            ),
+          ),
+        );
+      }
+      return result;
+    } on Exception catch (error) {
+      if (mounted) {
+        setState(() => _togglingVisitIds.remove(spot.id));
+      }
+      if (!_handleUnauthorized(error) && mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> _toggleVisitedFromCard(Spot spot) async {
+    if (_togglingVisitIds.contains(spot.id)) return;
+    try {
+      await _setSpotVisited(spot, !spot.isVisited);
+    } on Exception {
+      // Pesan error sudah ditampilkan lewat SnackBar.
+    }
+  }
+
   Future<void> _addSpot() async {
     FocusScope.of(context).unfocus();
     ScaffoldMessenger.of(context).removeCurrentSnackBar();
-    if (_deviceId.isEmpty) {
-      _deviceId = await _prefsService.getOrCreateDeviceId();
-      if (!mounted) return;
-    }
 
     final spot = await Navigator.of(context).push<Spot>(
       MaterialPageRoute(
         builder: (_) => AddSpotScreen(
-          onSubmit: (input) => _apiService.createSpot(
+          onSubmit: (input) => widget.apiService.createSpot(
+            token: _token,
+            currentUserId: _user.id,
             name: input.name,
             address: input.address,
             price: input.price,
@@ -190,8 +439,7 @@ class _HomeScreenState extends State<_HomeScreen> {
             hours: input.hours,
             facilities: input.facilities,
             note: input.note,
-            contributor: input.isAnonymous ? 'Anonim' : _profile.name,
-            deviceId: _deviceId,
+            contributor: input.isAnonymous ? 'Anonim' : _user.name,
             photoBytes: input.photoBytes,
           ),
         ),
@@ -206,40 +454,44 @@ class _HomeScreenState extends State<_HomeScreen> {
   }
 
   Future<RatingUpdateResult> _rateSpot(Spot spot, AspectRating rating) async {
-    if (_deviceId.isEmpty) {
-      _deviceId = await _prefsService.getOrCreateDeviceId();
+    try {
+      final result = await widget.apiService.submitRating(
+        token: _token,
+        spotId: spot.id,
+        rating: rating,
+      );
+      if (mounted) {
+        setState(() {
+          _spots = _spots
+              .map(
+                (item) => item.id == spot.id
+                    ? item.copyWith(
+                        ratingSummary: result.summary,
+                        myRating: result.myRating,
+                      )
+                    : item,
+              )
+              .toList();
+        });
+      }
+      return result;
+    } on Exception catch (error) {
+      _handleUnauthorized(error);
+      rethrow;
     }
-    final result = await _apiService.submitRating(
-      spotId: spot.id,
-      deviceId: _deviceId,
-      rating: rating,
-    );
-    if (mounted) {
-      setState(() {
-        _spots = _spots
-            .map(
-              (item) => item.id == spot.id
-                  ? item.copyWith(
-                      ratingSummary: result.summary,
-                      myRating: result.myRating,
-                    )
-                  : item,
-            )
-            .toList();
-      });
-    }
-    return result;
   }
 
   Future<void> _reportSpot(Spot spot, String reason) async {
-    if (_deviceId.isEmpty) {
-      _deviceId = await _prefsService.getOrCreateDeviceId();
+    try {
+      await widget.apiService.reportSpot(
+        token: _token,
+        spotId: spot.id,
+        reason: reason,
+      );
+    } on Exception catch (error) {
+      _handleUnauthorized(error);
+      rethrow;
     }
-    await _apiService.reportSpot(
-      spotId: spot.id,
-      reason: reason,
-      deviceId: _deviceId,
-    );
   }
 
   Future<void> _openSpot(Spot spot, {bool added = false}) async {
@@ -251,6 +503,7 @@ class _HomeScreenState extends State<_HomeScreen> {
           added: added,
           isFavorite: _favoriteIds.contains(spot.id),
           onToggleFavorite: () => _toggleFavorite(spot.id),
+          onToggleVisited: (visited) => _setSpotVisited(spot, visited),
           onRate: (rating) => _rateSpot(spot, rating),
           onReport: (reason) => _reportSpot(spot, reason),
         ),
@@ -259,7 +512,7 @@ class _HomeScreenState extends State<_HomeScreen> {
     if (!mounted || deleted != true) return;
 
     try {
-      await _apiService.deleteSpot(spotId: spot.id, deviceId: _deviceId);
+      await widget.apiService.deleteSpot(token: _token, spotId: spot.id);
       if (!mounted) return;
       setState(() {
         _spots = _spots.where((item) => item.id != spot.id).toList();
@@ -268,6 +521,7 @@ class _HomeScreenState extends State<_HomeScreen> {
         context,
       ).showSnackBar(const SnackBar(content: Text('Rekomendasi dihapus.')));
     } on Exception catch (error) {
+      if (_handleUnauthorized(error)) return;
       if (!mounted) return;
       ScaffoldMessenger.of(
         context,
@@ -275,13 +529,38 @@ class _HomeScreenState extends State<_HomeScreen> {
     }
   }
 
-  Future<void> _saveProfile(ContributorProfile profile) async {
-    await _prefsService.saveProfile(profile);
-    if (!mounted) return;
-    setState(() => _profile = profile);
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Profil disimpan di perangkat.')),
-    );
+  Future<void> _saveProfile(String name, String studyProgram) async {
+    try {
+      final updated = await widget.apiService.updateProfile(
+        token: _token,
+        name: name,
+        studyProgram: studyProgram,
+      );
+      if (!mounted) return;
+      setState(() => _user = updated);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Profil berhasil diperbarui.')),
+      );
+    } on Exception catch (error) {
+      if (_handleUnauthorized(error)) return;
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error.toString())));
+    }
+  }
+
+  List<Spot> get _visitedSpots {
+    final visited = _spots.where((spot) => spot.isVisited).toList();
+    visited.sort((a, b) {
+      final da = a.visitedAt;
+      final db = b.visitedAt;
+      if (da == null && db == null) return 0;
+      if (da == null) return 1;
+      if (db == null) return -1;
+      return db.compareTo(da);
+    });
+    return visited;
   }
 
   @override
@@ -296,7 +575,9 @@ class _HomeScreenState extends State<_HomeScreen> {
             DirectoryScreen(
               spots: _spots,
               favoriteIds: _favoriteIds,
+              togglingVisitIds: _togglingVisitIds,
               onToggleFavorite: _toggleFavorite,
+              onToggleVisited: _toggleVisitedFromCard,
               onOpenSpot: _openSpot,
               locationResult: _locationResult,
               loadingLocation: _loadingLocation,
@@ -306,7 +587,13 @@ class _HomeScreenState extends State<_HomeScreen> {
               spotsError: _spotsError,
               onRefreshSpots: _refreshSpots,
             ),
-            ProfileScreen(profile: _profile, onSave: _saveProfile),
+            ProfileScreen(
+              user: _user,
+              visitedSpots: _visitedSpots,
+              onSave: _saveProfile,
+              onOpenSpot: _openSpot,
+              onLogout: widget.onLogout,
+            ),
           ],
         ),
       ),

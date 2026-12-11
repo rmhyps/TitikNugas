@@ -6,9 +6,12 @@ import 'package:http/http.dart' as http;
 import '../spot.dart';
 
 class ApiException implements Exception {
-  const ApiException(this.message);
+  const ApiException(this.message, {this.statusCode});
 
   final String message;
+  final int? statusCode;
+
+  bool get isUnauthorized => statusCode == 401;
 
   @override
   String toString() => message;
@@ -25,21 +28,166 @@ class ApiService {
     defaultValue: 'https://apitn.qrisync.net',
   );
   static const _timeout = Duration(seconds: 20);
+  static const _userAgent = 'TitikNugasApp/0.4.0';
 
   final http.Client _client;
   final String baseUrl;
 
-  Future<List<Spot>> fetchSpots({required String currentDeviceId}) async {
-    final uri = Uri.parse('$baseUrl/api/v1/spots');
-    final headers = <String, String>{
-      if (currentDeviceId.isNotEmpty) 'X-Device-Id': currentDeviceId,
+  Map<String, String> _headers({String? token, bool json = false}) {
+    return {
+      'User-Agent': _userAgent,
+      if (json) 'Content-Type': 'application/json',
+      if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
     };
+  }
+
+  Future<AuthSession> register({
+    required String username,
+    required String password,
+    required String name,
+    required String studyProgram,
+  }) async {
+    final uri = Uri.parse('$baseUrl/api/v1/auth/register');
     try {
       final response = await _client
-          .get(uri, headers: headers)
+          .post(
+            uri,
+            headers: _headers(json: true),
+            body: jsonEncode({
+              'username': username.trim(),
+              'password': password,
+              'name': name.trim(),
+              'study_program': studyProgram.trim(),
+            }),
+          )
+          .timeout(_timeout);
+      if (response.statusCode != 201 && response.statusCode != 200) {
+        throw ApiException(
+          _extractError(response.body, response.statusCode),
+          statusCode: response.statusCode,
+        );
+      }
+      return _parseAuthSession(response.body);
+    } on ApiException {
+      rethrow;
+    } on Exception {
+      throw const ApiException(
+        'Tidak dapat terhubung ke server. Periksa koneksi internet lalu coba lagi.',
+      );
+    }
+  }
+
+  Future<AuthSession> login({
+    required String username,
+    required String password,
+  }) async {
+    final uri = Uri.parse('$baseUrl/api/v1/auth/login');
+    try {
+      final response = await _client
+          .post(
+            uri,
+            headers: _headers(json: true),
+            body: jsonEncode({
+              'username': username.trim(),
+              'password': password,
+            }),
+          )
           .timeout(_timeout);
       if (response.statusCode != 200) {
-        throw ApiException(_extractError(response.body, response.statusCode));
+        throw ApiException(
+          _extractError(response.body, response.statusCode),
+          statusCode: response.statusCode,
+        );
+      }
+      return _parseAuthSession(response.body);
+    } on ApiException {
+      rethrow;
+    } on Exception {
+      throw const ApiException(
+        'Tidak dapat terhubung ke server. Periksa koneksi internet lalu coba lagi.',
+      );
+    }
+  }
+
+  Future<AuthUser> fetchMe({required String token}) async {
+    final uri = Uri.parse('$baseUrl/api/v1/auth/me');
+    try {
+      final response = await _client
+          .get(uri, headers: _headers(token: token))
+          .timeout(_timeout);
+      if (response.statusCode != 200) {
+        throw ApiException(
+          _extractError(response.body, response.statusCode),
+          statusCode: response.statusCode,
+        );
+      }
+      final body = jsonDecode(response.body);
+      if (body is! Map<String, dynamic> ||
+          body['user'] is! Map<String, dynamic>) {
+        throw const ApiException('Respons profil dari server tidak valid.');
+      }
+      return AuthUser.fromJson(body['user'] as Map<String, dynamic>);
+    } on ApiException {
+      rethrow;
+    } on Exception {
+      throw const ApiException(
+        'Tidak dapat terhubung ke server. Periksa koneksi internet lalu coba lagi.',
+      );
+    }
+  }
+
+  Future<AuthUser> updateProfile({
+    required String token,
+    required String name,
+    required String studyProgram,
+  }) async {
+    final uri = Uri.parse('$baseUrl/api/v1/auth/profile');
+    try {
+      final response = await _client
+          .patch(
+            uri,
+            headers: _headers(token: token, json: true),
+            body: jsonEncode({
+              'name': name.trim(),
+              'study_program': studyProgram.trim(),
+            }),
+          )
+          .timeout(_timeout);
+      if (response.statusCode != 200) {
+        throw ApiException(
+          _extractError(response.body, response.statusCode),
+          statusCode: response.statusCode,
+        );
+      }
+      final body = jsonDecode(response.body);
+      if (body is! Map<String, dynamic> ||
+          body['user'] is! Map<String, dynamic>) {
+        throw const ApiException('Respons pembaruan profil tidak valid.');
+      }
+      return AuthUser.fromJson(body['user'] as Map<String, dynamic>);
+    } on ApiException {
+      rethrow;
+    } on Exception {
+      throw const ApiException(
+        'Gagal memperbarui profil. Periksa koneksi internet lalu coba lagi.',
+      );
+    }
+  }
+
+  Future<List<Spot>> fetchSpots({
+    required String token,
+    required String currentUserId,
+  }) async {
+    final uri = Uri.parse('$baseUrl/api/v1/spots');
+    try {
+      final response = await _client
+          .get(uri, headers: _headers(token: token))
+          .timeout(_timeout);
+      if (response.statusCode != 200) {
+        throw ApiException(
+          _extractError(response.body, response.statusCode),
+          statusCode: response.statusCode,
+        );
       }
       final body = jsonDecode(response.body);
       if (body is! Map<String, dynamic> || body['items'] is! List) {
@@ -48,7 +196,7 @@ class ApiService {
       final items = body['items'] as List;
       return items
           .whereType<Map<String, dynamic>>()
-          .map((item) => Spot.fromJson(item, currentDeviceId: currentDeviceId))
+          .map((item) => Spot.fromJson(item, currentUserId: currentUserId))
           .toList(growable: false);
     } on ApiException {
       rethrow;
@@ -60,6 +208,8 @@ class ApiService {
   }
 
   Future<Spot> createSpot({
+    required String token,
+    required String currentUserId,
     required String name,
     required String address,
     required Price price,
@@ -70,16 +220,15 @@ class ApiService {
     required List<String> facilities,
     required String note,
     required String contributor,
-    required String deviceId,
     required Uint8List photoBytes,
   }) async {
     final uri = Uri.parse('$baseUrl/api/v1/spots');
     final request = http.MultipartRequest('POST', uri)
+      ..headers.addAll(_headers(token: token))
       ..fields['name'] = name
       ..fields['address'] = address
       ..fields['price_category'] = price == Price.medium ? 'medium' : 'cheap'
       ..fields['spot_type'] = spotType.apiValue
-      ..fields['device_id'] = deviceId
       ..fields['lat'] = lat.toString()
       ..fields['lng'] = lng.toString()
       ..fields['open_hours'] = hours
@@ -96,13 +245,16 @@ class ApiService {
       final streamed = await _client.send(request).timeout(_timeout);
       final response = await http.Response.fromStream(streamed);
       if (response.statusCode != 201 && response.statusCode != 200) {
-        throw ApiException(_extractError(response.body, response.statusCode));
+        throw ApiException(
+          _extractError(response.body, response.statusCode),
+          statusCode: response.statusCode,
+        );
       }
       final body = jsonDecode(response.body);
       if (body is! Map<String, dynamic>) {
         throw const ApiException('Respons server tidak valid saat menyimpan.');
       }
-      return Spot.fromJson(body, currentDeviceId: deviceId);
+      return Spot.fromJson(body, currentUserId: currentUserId);
     } on ApiException {
       rethrow;
     } on Exception {
@@ -113,8 +265,8 @@ class ApiService {
   }
 
   Future<RatingUpdateResult> submitRating({
+    required String token,
     required String spotId,
-    required String deviceId,
     required AspectRating rating,
   }) async {
     final uri = Uri.parse('$baseUrl/api/v1/spots/$spotId/ratings');
@@ -122,9 +274,8 @@ class ApiService {
       final response = await _client
           .post(
             uri,
-            headers: {'Content-Type': 'application/json'},
+            headers: _headers(token: token, json: true),
             body: jsonEncode({
-              'device_id': deviceId,
               'wifi': rating.wifi,
               'power': rating.power,
               'comfort': rating.comfort,
@@ -133,7 +284,10 @@ class ApiService {
           )
           .timeout(_timeout);
       if (response.statusCode != 200 && response.statusCode != 201) {
-        throw ApiException(_extractError(response.body, response.statusCode));
+        throw ApiException(
+          _extractError(response.body, response.statusCode),
+          statusCode: response.statusCode,
+        );
       }
       final body = jsonDecode(response.body);
       if (body is! Map<String, dynamic>) {
@@ -160,17 +314,61 @@ class ApiService {
     }
   }
 
-  Future<void> deleteSpot({
+  Future<VisitUpdateResult> setSpotVisited({
+    required String token,
     required String spotId,
-    required String deviceId,
+    required bool visited,
+  }) async {
+    final uri = Uri.parse('$baseUrl/api/v1/spots/$spotId/visit');
+    try {
+      final response = visited
+          ? await _client
+                .post(uri, headers: _headers(token: token))
+                .timeout(_timeout)
+          : await _client
+                .delete(uri, headers: _headers(token: token))
+                .timeout(_timeout);
+      if (response.statusCode != 200 && response.statusCode != 201) {
+        throw ApiException(
+          _extractError(response.body, response.statusCode),
+          statusCode: response.statusCode,
+        );
+      }
+      final body = jsonDecode(response.body);
+      if (body is! Map<String, dynamic>) {
+        throw const ApiException('Respons server tidak valid.');
+      }
+      final visitedAtRaw = body['visited_at'] as String?;
+      return VisitUpdateResult(
+        spotId: (body['spot_id'] ?? spotId).toString(),
+        isVisited: body['is_visited'] == true,
+        visitedAt: visitedAtRaw != null
+            ? DateTime.tryParse(visitedAtRaw)
+            : null,
+      );
+    } on ApiException {
+      rethrow;
+    } on Exception {
+      throw const ApiException(
+        'Gagal memperbarui status kunjungan. Periksa koneksi internet lalu coba lagi.',
+      );
+    }
+  }
+
+  Future<void> deleteSpot({
+    required String token,
+    required String spotId,
   }) async {
     final uri = Uri.parse('$baseUrl/api/v1/spots/$spotId');
     try {
       final response = await _client
-          .delete(uri, headers: {'X-Device-Id': deviceId})
+          .delete(uri, headers: _headers(token: token))
           .timeout(_timeout);
       if (response.statusCode != 200 && response.statusCode != 204) {
-        throw ApiException(_extractError(response.body, response.statusCode));
+        throw ApiException(
+          _extractError(response.body, response.statusCode),
+          statusCode: response.statusCode,
+        );
       }
     } on ApiException {
       rethrow;
@@ -182,21 +380,24 @@ class ApiService {
   }
 
   Future<void> reportSpot({
+    required String token,
     required String spotId,
     required String reason,
-    required String deviceId,
   }) async {
     final uri = Uri.parse('$baseUrl/api/v1/spots/$spotId/reports');
     try {
       final response = await _client
           .post(
             uri,
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({'reason': reason, 'device_id': deviceId}),
+            headers: _headers(token: token, json: true),
+            body: jsonEncode({'reason': reason}),
           )
           .timeout(_timeout);
       if (response.statusCode != 200 && response.statusCode != 201) {
-        throw ApiException(_extractError(response.body, response.statusCode));
+        throw ApiException(
+          _extractError(response.body, response.statusCode),
+          statusCode: response.statusCode,
+        );
       }
     } on ApiException {
       rethrow;
@@ -205,6 +406,19 @@ class ApiService {
         'Gagal mengirim laporan ke server. Periksa koneksi internet lalu coba lagi.',
       );
     }
+  }
+
+  AuthSession _parseAuthSession(String responseBody) {
+    final body = jsonDecode(responseBody);
+    if (body is! Map<String, dynamic> ||
+        body['token'] is! String ||
+        body['user'] is! Map<String, dynamic>) {
+      throw const ApiException('Respons autentikasi server tidak valid.');
+    }
+    return AuthSession(
+      token: body['token'] as String,
+      user: AuthUser.fromJson(body['user'] as Map<String, dynamic>),
+    );
   }
 
   bool _isPng(Uint8List bytes) {
@@ -219,8 +433,17 @@ class ApiService {
   String _extractError(String body, int statusCode) {
     try {
       final decoded = jsonDecode(body);
-      if (decoded is Map<String, dynamic> && decoded['detail'] is String) {
-        return decoded['detail'] as String;
+      if (decoded is Map<String, dynamic>) {
+        final detail = decoded['detail'];
+        if (detail is String && detail.trim().isNotEmpty) {
+          return detail;
+        }
+        if (detail is List && detail.isNotEmpty) {
+          final first = detail.first;
+          if (first is Map<String, dynamic> && first['msg'] is String) {
+            return first['msg'] as String;
+          }
+        }
       }
     } on FormatException {
       // Abaikan jika respons bukan JSON.
