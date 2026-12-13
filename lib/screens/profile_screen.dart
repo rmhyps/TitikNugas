@@ -273,7 +273,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               onFieldSubmitted: (_) => _save(),
               decoration: const InputDecoration(
                 labelText: 'Program studi / fakultas',
-                hintText: 'Contoh: S1 Informatika',
+                hintText: 'Contoh: Teknik Informatika',
                 counterText: '',
               ),
             ),

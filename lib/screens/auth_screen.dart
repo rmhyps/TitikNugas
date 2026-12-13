@@ -192,7 +192,7 @@ class _AuthScreenState extends State<AuthScreen> {
                               textInputAction: TextInputAction.next,
                               decoration: const InputDecoration(
                                 labelText: 'Nama lengkap *',
-                                hintText: 'Contoh: Hanif Putra',
+                                hintText: 'Contoh: Hanif',
                                 prefixIcon: Icon(Icons.badge_outlined),
                                 counterText: '',
                               ),
@@ -209,7 +209,7 @@ class _AuthScreenState extends State<AuthScreen> {
                               textInputAction: TextInputAction.next,
                               decoration: const InputDecoration(
                                 labelText: 'Program studi / fakultas',
-                                hintText: 'Contoh: S1 Informatika',
+                                hintText: 'Contoh: Teknik Informatika',
                                 prefixIcon: Icon(Icons.school_outlined),
                                 counterText: '',
                               ),
